@@ -123,6 +123,26 @@ class MaximizedOnAnotherOutputTest(TidewmTest):
         self.assertGreaterEqual(rect["x"], area["x"], rect)
         self.assertLessEqual(rect["x"] + rect["width"], area["x"] + area["width"], rect)
 
+    def test_a_fullscreen_window_moved_then_maximized_comes_back_there(self):
+        """Its place from before fullscreen, on the output it left, isn't
+        where it comes back to once fullscreen and maximize both end."""
+        ipc = self.connect()
+        ipc.subscribe("window")
+        first, second = sorted(self.connect().request(GET_OUTPUTS), key=lambda o: o["rect"]["x"])
+        self.command(self.connect(), f"focus output {first['name']}")
+        self.wm.open_window("test.app", "test.app")
+        con = ipc.next_event(EVENT_WINDOW, lambda e: e["change"] == "new")["container"]["id"]
+        for command in ["floating enable", "resize set 300 200", "move position 100 100"]:
+            self.command(self.connect(), f"[con_id={con}] {command}")
+        before = self.windows()[con]["rect"]
+        for command in ["fullscreen enable", f"move container to output {second['name']}",
+                        "maximize enable", "fullscreen disable", "maximize disable"]:
+            self.command(self.connect(), f"[con_id={con}] {command}")
+        rect, area = self.windows()[con]["rect"], second["rect"]
+        self.assertEqual((rect["width"], rect["height"]), (before["width"], before["height"]))
+        self.assertGreaterEqual(rect["x"], area["x"], rect)
+        self.assertLessEqual(rect["x"] + rect["width"], area["x"] + area["width"], rect)
+
 
 if __name__ == "__main__":
     unittest.main()

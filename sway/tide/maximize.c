@@ -52,6 +52,27 @@ static struct wlr_box area_of(struct sway_container *con) {
 	return area;
 }
 
+/* Whether a fullscreen floating window's saved place, the one it comes back
+ * to, is on another output than its workspace's, as sway finds its output */
+static bool away_from_output(struct sway_container *con) {
+	struct sway_workspace *ws = con->pending.workspace;
+	if (!ws || !ws->output) {
+		return false;
+	}
+	double x = con->pending.x, y = con->pending.y;
+	double width = con->pending.width, height = con->pending.height;
+	con->pending.x = con->saved_x;
+	con->pending.y = con->saved_y;
+	con->pending.width = con->saved_width;
+	con->pending.height = con->saved_height;
+	struct sway_output *output = container_floating_find_output(con);
+	con->pending.x = x;
+	con->pending.y = y;
+	con->pending.width = width;
+	con->pending.height = height;
+	return output && output != ws->output;
+}
+
 static void set(struct sway_container *con, bool maximized, bool event) {
 	struct sway_view *view = con->view;
 	if (view->tide.maximized == maximized) {
@@ -70,6 +91,15 @@ static void set(struct sway_container *con, bool maximized, bool event) {
 		view->tide.max_y = con->saved_y;
 		view->tide.max_width = con->saved_width;
 		view->tide.max_height = con->saved_height;
+		/* Moved to another output since, it would come back from fullscreen
+		 * in the middle of its workspace (container_fullscreen_disable), so
+		 * that's its place: max_area is this output's, which the place on
+		 * the old one would otherwise be taken to be on */
+		if (container_is_floating(con) && away_from_output(con)) {
+			struct wlr_box *area = &view->tide.max_area;
+			view->tide.max_x = area->x + (area->width - con->saved_width) / 2;
+			view->tide.max_y = area->y + (area->height - con->saved_height) / 2;
+		}
 	} else if (maximized && floating) {
 		view->tide.max_x = con->pending.x;
 		view->tide.max_y = con->pending.y;
