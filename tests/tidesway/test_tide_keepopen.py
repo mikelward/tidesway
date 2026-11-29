@@ -1,7 +1,8 @@
 """keep_open's --kept-open bindings: a window kept open takes its close
 keys, so the flag is for keys, and a button's binding with it is an
 error, rather than one that runs on every window. In a window kept open,
-its --kept-open binding comes before one for every window, as in tidewm."""
+its --kept-open binding comes before one for every window, as in tidewm.
+A window stays kept open through a rename of its workspace."""
 
 import os
 import select
@@ -52,6 +53,24 @@ class KeptOpenFirstTest(TidewmTest):
         self.command(self.connect(), f"[con_id={con}] keep_open enable")
         self.press("-M", "ctrl", "-k", "w", "-m", "ctrl")
         self.assertEqual(bindings.next_event(EVENT_BINDING)["binding"]["command"], "kill")
+
+
+class KeptOpenRenameTest(TidewmTest):
+    """A window stays kept open through a rename of its workspace, as
+    tidewm's, which goes by the workspace's id."""
+
+    def test_it_is_still_kept_open_after_its_workspace_is_renamed(self):
+        ipc = self.connect()
+        ipc.subscribe("window")
+        _, con = self.open_window(ipc, "test.kept")
+        self.command(self.connect(), f"[con_id={con['id']}] keep_open enable")
+        here = self.windows()[con["id"]]["workspace"]
+        self.command(self.connect(), f"rename workspace {here} to renamed")
+        window = self.windows()[con["id"]]
+        self.assertEqual((window["workspace"], window["keep_open"]), ("renamed", True))
+        reply, = self.connect().request(RUN_COMMAND, f"[con_id={con['id']}] kill")
+        self.assertEqual((reply["success"], reply.get("error")),
+                         (False, "The window is kept open"))
 
 
 if __name__ == "__main__":
