@@ -187,12 +187,16 @@ void tide_dialog_place(struct sway_view *view) {
 	arrange_workspace(ws);
 }
 
-// Puts dialog in the middle of parent, in parent's window area
+/* Puts dialog in the middle of parent, in parent's window area. A
+ * fullscreen one stays covering its output: the place it comes back to
+ * moves instead. */
 static void center_on(struct sway_container *dialog, struct sway_container *parent) {
 	struct sway_workspace *ws = parent->pending.workspace;
 	struct wlr_box area;
 	workspace_get_box(ws, &area);
-	double w = dialog->pending.width, h = dialog->pending.height;
+	bool fullscreen = dialog->pending.fullscreen_mode != FULLSCREEN_NONE;
+	double w = fullscreen ? dialog->saved_width : dialog->pending.width;
+	double h = fullscreen ? dialog->saved_height : dialog->pending.height;
 	double x = parent->pending.x + (parent->pending.width - w) / 2.0;
 	double y = parent->pending.y + (parent->pending.height - h) / 2.0;
 	if (x + w > area.x + area.width) {
@@ -201,7 +205,14 @@ static void center_on(struct sway_container *dialog, struct sway_container *pare
 	if (y + h > area.y + area.height) {
 		y = area.y + area.height - h;
 	}
-	put(dialog, x < area.x ? area.x : x, y < area.y ? area.y : y, w, h);
+	x = x < area.x ? area.x : x;
+	y = y < area.y ? area.y : y;
+	if (fullscreen) {
+		dialog->saved_x = x;
+		dialog->saved_y = y;
+		return;
+	}
+	put(dialog, x, y, w, h);
 }
 
 struct follow {
@@ -257,8 +268,13 @@ static void take_dialogs(struct follow *f, struct sway_container *parent) {
 		}
 		struct sway_workspace *old = dialog->pending.workspace;
 		if (old != ws) {
+			// container_detach() lets go of a global fullscreen, which stays
+			bool global = root->fullscreen_global == dialog;
 			container_detach(dialog);
 			workspace_add_floating(ws, dialog);
+			if (global) {
+				root->fullscreen_global = dialog;
+			}
 			dialog->view->tide.follow_ws = ws;
 			ipc_event_window(dialog, "move");
 			unfocus_gone(dialog, old, ws);
