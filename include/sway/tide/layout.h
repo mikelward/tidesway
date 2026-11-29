@@ -116,7 +116,7 @@ struct sway_container *tide_add_new(struct sway_workspace *ws,
 		struct sway_container *con, struct sway_container *focused);
 
 /* Makes ws's tiled windows its direct children, in tree order, dropping
- * sway's split containers */
+ * sway's split containers, but a fullscreen one */
 void tide_flatten(struct sway_workspace *ws);
 
 /* tide_flatten, and a tabbed or stacked workspace made a row, so no title
