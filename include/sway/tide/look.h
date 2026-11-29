@@ -127,7 +127,7 @@ bool tide_look_is_shadow(struct wlr_scene_buffer *buffer);
 /* Whether con casts a shadow, for GET_TREE's shadow, as tidewm's: as the
  * config and the commands so far have it, whether or not it's laid out
  * yet, and though another window may be over it. One on a workspace not
- * shown casts none. */
+ * shown casts none, nor does a minimized one. */
 bool tide_look_shadow(struct sway_container *con);
 
 /* How far a shadow reaches past its window, in layout pixels, or 0 if the

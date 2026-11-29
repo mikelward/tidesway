@@ -619,7 +619,9 @@ void tide_focus_opened(struct sway_view *view) {
 	mapping = NULL;
 	unaim();
 	struct sway_workspace *here = view->container ? view->container->pending.workspace : NULL;
-	if (was_granted && ws && view->container) {
+	if (view->tide.minimized) {
+		// A rule minimized it as it opened: it stays so, its grant used up
+	} else if (was_granted && ws && view->container) {
 		focus_window(view->container);
 	} else if (was_granted && here && focused_window() != view->container
 			&& here == seat_get_focused_workspace(input_manager_current_seat())

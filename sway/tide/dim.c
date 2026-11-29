@@ -25,6 +25,7 @@
 #include "sway/tide/dim.h"
 #include "sway/tide/fade.h"
 #include "sway/tide/look.h"
+#include "sway/tide/minimize.h"
 #include "sway/tree/container.h"
 #include "sway/tree/root.h"
 #include "sway/tree/view.h"
@@ -101,8 +102,9 @@ static bool dim_no_input(struct wlr_scene_buffer *buffer, double *sx, double *sy
 	return false;
 }
 
+// A minimized window isn't shown, as tidewm's dim counts none
 static void count_view(struct sway_container *con, void *data) {
-	if (con->view) {
+	if (con->view && !tide_minimized(con)) {
 		++*(int *)data;
 	}
 }
@@ -135,7 +137,7 @@ static bool is_video(struct sway_view *view) {
 static bool wanted(struct sway_view *view) {
 	struct sway_container *con = view->container;
 	if (config->tide_dim_inactive <= 0 || !con || !view->surface
-			|| view->tide_dim.exempt) {
+			|| view->tide_dim.exempt || tide_minimized(con)) {
 		return false;
 	}
 	struct sway_workspace *ws = con->pending.workspace;

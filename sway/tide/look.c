@@ -43,6 +43,7 @@
 #include "sway/tide/layout.h"
 #include "sway/tide/look.h"
 #include "sway/tide/maximize.h"
+#include "sway/tide/minimize.h"
 #include "sway/tree/container.h"
 #include "sway/tree/root.h"
 #include "sway/tree/view.h"
@@ -1022,7 +1023,8 @@ static bool casts(struct sway_container *con, struct sway_container *active) {
  * maximized, as in tidewm, and doesn't draw its own */
 static bool shadowed(struct sway_container *con, struct sway_container *active) {
 	if (config->tide_look.shadow_blur_radius <= 0
-			|| config->tide_look.shadow_color[3] <= 0 || !casts(con, active)) {
+			|| config->tide_look.shadow_color[3] <= 0 || !casts(con, active)
+			|| tide_minimized(con)) {
 		return false;
 	}
 	for (struct sway_container *c = con; c; c = c->current.parent) {
@@ -1045,7 +1047,8 @@ bool tide_look_shadow(struct sway_container *con) {
 	struct sway_workspace *ws = con->pending.workspace;
 	if (config->tide_look.shadow_blur_radius <= 0
 			|| config->tide_look.shadow_color[3] <= 0
-			|| !casts(con, active_window()) || !ws || !workspace_is_visible(ws)) {
+			|| !casts(con, active_window()) || !ws || !workspace_is_visible(ws)
+			|| tide_minimized(con)) {
 		return false;
 	}
 	for (struct sway_container *c = con; c; c = c->pending.parent) {

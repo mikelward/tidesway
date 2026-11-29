@@ -20,6 +20,7 @@
 struct cmd_results;
 struct sway_container;
 struct sway_node;
+struct sway_view;
 
 // Whether con is a minimized window
 bool tide_minimized(struct sway_container *con);
@@ -30,6 +31,15 @@ void tide_minimize_focusing(struct sway_node *node);
 /* sway's layouts': children less the minimized ones, which take no room.
  * Returns children itself when none is; free what else it returns. */
 list_t *tide_minimize_shown(list_t *children);
+
+/* container_set_fullscreen's: a minimized window, mode its fullscreen
+ * mode, keeps the state for when it comes back, as on tidewm, rather than
+ * cover its workspace unseen; it replaces a request the focus guard held.
+ * Returns whether con is one. */
+bool tide_minimize_defer_fullscreen(struct sway_container *con, int mode);
+
+// Whether con is a minimized window that's fullscreen to come back
+bool tide_minimize_wants_fullscreen(struct sway_container *con);
 
 // GET_TREE's minimized, and a minimized fullscreen window's fullscreen_mode
 void tide_minimize_describe(struct sway_container *con, json_object *object);

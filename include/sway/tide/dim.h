@@ -6,8 +6,9 @@
  * dim_inactive above 0, every window but the focused one is darkened by a
  * translucent black layer over its content, at that strength, and clicks
  * go through the layer to the window. Where there's nothing to tell apart,
- * an output showing one window or a fullscreen one, nothing dims; nor does
- * a window that would look broken dimmed: picture-in-picture, video by its
+ * an output showing one window or a fullscreen one, nothing dims, a
+ * minimized window not counting as shown; nor does a minimized one, nor
+ * one that would look broken dimmed: picture-in-picture, video by its
  * content type, and one the dim command or a for_window rule exempts. A
  * window's popups, menus and tooltips, and layer surfaces, are never
  * dimmed.
