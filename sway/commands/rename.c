@@ -10,6 +10,7 @@
 #include "sway/output.h"
 #include "sway/desktop/launcher.h"
 #include "sway/tide/focus.h"
+#include "sway/tide/keepopen.h"
 #include "sway/tide/workspace.h"
 #include "sway/tree/container.h"
 #include "sway/tree/workspace.h"
@@ -95,6 +96,7 @@ struct cmd_results *cmd_rename(int argc, char **argv) {
 
 	sway_log(SWAY_DEBUG, "renaming workspace '%s' to '%s'", workspace->name, new_name);
 
+	tide_keep_open_renamed(workspace->name, new_name); // tide: kept open still
 	free(workspace->name);
 	workspace->name = new_name;
 

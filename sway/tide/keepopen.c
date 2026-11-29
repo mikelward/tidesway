@@ -5,12 +5,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include "log.h"
 #include "sway/commands.h"
 #include "sway/config.h"
 #include "sway/input/seat.h"
 #include "sway/ipc-server.h"
 #include "sway/tide/keepopen.h"
 #include "sway/tree/container.h"
+#include "sway/tree/root.h"
 #include "sway/tree/view.h"
 #include "sway/tree/workspace.h"
 
@@ -29,6 +31,30 @@ bool tide_kept_open_focused(struct sway_seat *seat) {
 void tide_keep_open_unmapped(struct sway_view *view) {
 	free(view->tide.keep_open_ws);
 	view->tide.keep_open_ws = NULL;
+}
+
+struct rename {
+	const char *from, *to;
+};
+
+static void rename_kept(struct sway_container *con, void *data) {
+	struct rename *r = data;
+	struct sway_view *view = con->view;
+	if (!view || !view->tide.keep_open_ws || strcmp(view->tide.keep_open_ws, r->from) != 0) {
+		return;
+	}
+	char *name = strdup(r->to);
+	if (!name) {
+		sway_log(SWAY_ERROR, "tide: no memory to keep a window open through a rename");
+		return;
+	}
+	free(view->tide.keep_open_ws);
+	view->tide.keep_open_ws = name;
+}
+
+void tide_keep_open_renamed(const char *from, const char *to) {
+	struct rename r = { from, to };
+	root_for_each_container(rename_kept, &r);
 }
 
 void tide_keep_open_describe(struct sway_container *con, json_object *object) {
