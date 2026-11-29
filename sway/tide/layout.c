@@ -167,17 +167,18 @@ static bool tiles(struct sway_container *con) {
 		&& !(con->view && con->view->tide.minimized);
 }
 
-/* ws's tiled windows in tree order, into out; with all, the fullscreen
- * ones too. Split containers, sway's own, are passed through. */
-static void collect(list_t *children, list_t *out, bool all) {
+/* ws's tiled windows in tree order, into out. Split containers, sway's
+ * own, are passed through, but a fullscreen one, which is no more a tile
+ * than a fullscreen window is: sway arranges it, and what's in it. */
+static void collect(list_t *children, list_t *out) {
 	for (int i = 0; i < children->length; i++) {
 		struct sway_container *child = children->items[i];
 		if (child->view) {
-			if (all || tiles(child)) {
+			if (tiles(child)) {
 				list_add(out, child);
 			}
-		} else {
-			collect(child->pending.children, out, all);
+		} else if (child->pending.fullscreen_mode == FULLSCREEN_NONE) {
+			collect(child->pending.children, out);
 		}
 	}
 }
@@ -191,7 +192,7 @@ void tide_layout_symbol(struct sway_workspace *ws, char *buf, int size) {
 	if (lt == TIDE_MONOCLE) {
 		// monocle counts its windows, as dwl's monocle() does
 		list_t *leaves = create_list();
-		collect(ws->tiling, leaves, false);
+		collect(ws->tiling, leaves);
 		int n = leaves->length;
 		list_free(leaves);
 		if (n) {
@@ -466,11 +467,13 @@ static void by_hand(struct wlr_box area, list_t *leaves) {
 	}
 }
 
-// Split containers take the whole area, so their windows place by it
+/* Split containers take the whole area, so their windows place by it; a
+ * fullscreen one, across every output, keeps the output's or the root's,
+ * as a fullscreen window does */
 static void cover(list_t *children, struct wlr_box area) {
 	for (int i = 0; i < children->length; i++) {
 		struct sway_container *child = children->items[i];
-		if (child->view) {
+		if (child->view || child->pending.fullscreen_mode != FULLSCREEN_NONE) {
 			continue;
 		}
 		child->pending.x = area.x;
@@ -492,7 +495,7 @@ bool tide_arrange_workspace(struct sway_workspace *ws) {
 	workspace_get_box(ws, &area);
 	cover(ws->tiling, area);
 	list_t *leaves = create_list();
-	collect(ws->tiling, leaves, false);
+	collect(ws->tiling, leaves);
 	if (lt == TIDE_FLOATING) {
 		by_hand(area, leaves);
 	} else if (leaves->length == 1) {
@@ -539,21 +542,36 @@ bool tide_arrange_container(struct sway_container *con) {
 	return true;
 }
 
+/* tide_flatten's: ws's windows in tree order, into out, with a fullscreen
+ * split container whole, as one: dissolved, it would take its fullscreen
+ * with it, and the workspace would show its tiles instead */
+static void units(list_t *children, list_t *out) {
+	for (int i = 0; i < children->length; i++) {
+		struct sway_container *child = children->items[i];
+		if (child->view || child->pending.fullscreen_mode != FULLSCREEN_NONE) {
+			list_add(out, child);
+		} else {
+			units(child->pending.children, out);
+		}
+	}
+}
+
 /* Makes ws's tiled windows its direct children, in tree order, so tide's
  * order is the tiling list's, dropping sway's split containers. A tide
  * layout needs no splits: they come from sway's commands, as a move up
- * on a row, which tide lays out by their windows' order. */
+ * on a row, which tide lays out by their windows' order. A fullscreen
+ * split stays, till it's fullscreen no more. */
 void tide_flatten(struct sway_workspace *ws) {
 	bool nested = false;
 	for (int i = 0; i < ws->tiling->length; i++) {
 		struct sway_container *child = ws->tiling->items[i];
-		nested |= !child->view;
+		nested |= !child->view && child->pending.fullscreen_mode == FULLSCREEN_NONE;
 	}
 	if (!nested) {
 		return;
 	}
 	list_t *leaves = create_list(), *splits = create_list();
-	collect(ws->tiling, leaves, true);
+	units(ws->tiling, leaves);
 	// container_detach() lets go of a global fullscreen, which stays
 	struct sway_container *global = root->fullscreen_global;
 	for (int i = 0; i < leaves->length; i++) {
@@ -636,6 +654,11 @@ struct sway_container *tide_add_new(struct sway_workspace *ws,
 	workspace_insert_tiling_direct(ws, con, to);
 	// A split container moved in gives its windows that place, in order
 	tide_flatten(ws);
+	if (con->node.destroying) {
+		/* Gone with the split, con leaves the workspace to no caller that
+		 * arranges it by con's, as floating disable does */
+		arrange_workspace(ws);
+	}
 	return con;
 }
 
@@ -729,6 +752,7 @@ struct sway_container *tide_zoom(struct sway_container *con) {
 	struct sway_workspace *ws = con->pending.workspace;
 	// Nor in the floating layout, as in tidewm, which has no master
 	if (!con->view || !ws || container_is_floating_or_child(con) || !tiles(con)
+			|| container_is_fullscreen_or_child(con) // a fullscreen split's
 			|| tide_workspace_layout(ws) == TIDE_NONE
 			|| tide_workspace_layout(ws) == TIDE_FLOATING) {
 		return NULL;
@@ -753,7 +777,11 @@ struct sway_container *tide_zoom(struct sway_container *con) {
 	if (!sel) {
 		sel = c;
 	}
-	list_del(ws->tiling, list_find(ws->tiling, sel));
+	int at = list_find(ws->tiling, sel);
+	if (at < 0) {
+		return NULL;
+	}
+	list_del(ws->tiling, at);
 	list_insert(ws->tiling, 0, sel);
 	node_set_dirty(&ws->node);
 	arrange_workspace(ws);
@@ -842,7 +870,7 @@ int tide_edges(struct sway_workspace *ws, struct tide_edge out[2]) {
 	struct wlr_box area, cols[16];
 	workspace_get_box(ws, &area);
 	list_t *leaves = create_list();
-	collect(ws->tiling, leaves, false);
+	collect(ws->tiling, leaves);
 	int n = leaves->length;
 	list_free(leaves);
 	if (n == 0) {
@@ -946,7 +974,7 @@ const char *tide_resize(struct sway_container *con, bool horizontal, double amou
 		return "A tile's height is its stack's equal share";
 	}
 	list_t *leaves = create_list();
-	collect(ws->tiling, leaves, false);
+	collect(ws->tiling, leaves);
 	int at = list_find(leaves, con), n = leaves->length;
 	list_free(leaves);
 	if (at < 0 || n < 2 || tide_workspace_layout(ws) == TIDE_MONOCLE) {

@@ -184,8 +184,93 @@ class SplitMovedInTest(FlatTreeTest):
     test_a_tabbed_workspace_switched_to_tile_is_a_row = None
 
 
+class SplitStateTest(FlatTreeTest):
+    """A split container from sway's layouts keeps its state on a tide
+    workspace: one fullscreen stays so as tide flattens the tree, and one
+    floating, tiled again, has its windows laid out."""
+
+    def nested_split(self):
+        """w0 beside a split of w1 over w2, in sway's splith; the split is
+        focused."""
+        self.command(self.connect(), "layout splith")
+        cons = [self.open_window(self.ipc, f"test.w{i}")[1] for i in range(2)]
+        self.command(self.connect(), "splitv")
+        cons.append(self.open_window(self.ipc, "test.w2")[1])
+        self.command(self.connect(), "focus parent")
+        return cons
+
+    def test_a_fullscreen_split_stays_fullscreen_as_tide_flattens_the_tree(self):
+        cons = self.nested_split()
+        self.command(self.connect(), "fullscreen enable")
+        self.command(self.connect(), "layout tile")
+        split = [n for n in self.workspace()["nodes"] if n["fullscreen_mode"] == 1]
+        self.assertEqual([[c["id"] for c in n["nodes"]] for n in split],
+                         [[cons[1]["id"], cons[2]["id"]]], "the split was dissolved")
+        # Fullscreen no more, the next flatten makes its windows tiles
+        self.command(self.connect(), "fullscreen disable")
+        cons.append(self.open_window(self.ipc, "test.w3")[1])
+        self.assert_tiled(cons)
+
+    def test_a_floating_split_tiled_again_is_laid_out(self):
+        self.command(self.connect(), "layout splith")
+        cons = [self.open_window(self.ipc, "test.w0")[1]]
+        self.command(self.connect(), "splitv")
+        cons.append(self.open_window(self.ipc, "test.w1")[1])
+        self.command(self.connect(), "focus parent")
+        self.command(self.connect(), "floating enable")
+        cons.append(self.open_window(self.ipc, "test.w2")[1])
+        self.command(self.connect(), "layout tile")
+        self.command(self.connect(), f"[con_id={cons[0]['id']}] floating disable")
+        order = [n["id"] for n in self.workspace()["nodes"]]
+        self.assertEqual(sorted(order), sorted(c["id"] for c in cons))
+        by_id = {c["id"]: c for c in cons}
+        self.assert_tiled([by_id[i] for i in order])
+
+    test_a_fullscreen_split_from_before_a_tide_layout = None
+    test_a_fullscreen_split_a_move_makes = None
+    test_switching_from_tabbed_leaves_no_title_bars = None
+    test_a_tabbed_workspace_switched_to_tile_is_a_row = None
+
+
 class TwoOutputsTest(TidewmTest):
     OUTPUTS = 2
+
+    def test_a_split_fullscreen_across_every_output_keeps_its_place_in_tile(self):
+        # tide's arrangement left it as a fullscreen window: not a tile, nor
+        # covering only its workspace, with its windows still sway's split
+        ipc = self.connect()
+        ipc.subscribe("window")
+        outputs = [o["rect"] for o in self.connect().request(GET_OUTPUTS)]
+        x0, y0 = min(r["x"] for r in outputs), min(r["y"] for r in outputs)
+        x1 = max(r["x"] + r["width"] for r in outputs)
+        y1 = max(r["y"] + r["height"] for r in outputs)
+        self.command(self.connect(), "layout splith")
+        self.open_window(ipc, "test.w0")
+        self.open_window(ipc, "test.w1")
+        self.command(self.connect(), "splitv")
+        self.open_window(ipc, "test.w2")
+        self.command(self.connect(), "focus parent")
+        self.command(self.connect(), "fullscreen enable global")
+        self.command(self.connect(), "layout tile")
+
+        def find(node):
+            if node.get("type") == "con" and node.get("fullscreen_mode") == 2:
+                return node
+            for child in node.get("nodes", []) + node.get("floating_nodes", []):
+                hit = find(child)
+                if hit:
+                    return hit
+            return None
+
+        split = find(self.connect().request(GET_TREE))
+        self.assertIsNotNone(split, "the split isn't fullscreen")
+        rect = split["rect"]
+        self.assertEqual((rect["x"], rect["y"], rect["width"], rect["height"]),
+                         (x0, y0, x1 - x0, y1 - y0))
+        top, bottom = (n["rect"] for n in split["nodes"])
+        self.assertEqual((top["x"], top["width"], bottom["x"], bottom["width"]),
+                         (x0, x1 - x0, x0, x1 - x0))
+        self.assertLess(top["y"], bottom["y"])
 
     def test_focus_into_a_fullscreen_split_lands_on_its_window(self):
         ipc = self.connect()
