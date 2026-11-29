@@ -84,7 +84,7 @@ void tide_focus_reloaded(void);
 
 /* view_map's: before view is placed, whether it's held and where a grant
  * sends it; then, once it's placed and focused or not, its urgency and
- * its grant's workspace and focus */
+ * its grant's workspace and focus, though not for one a rule minimized */
 void tide_focus_open(struct sway_view *view);
 void tide_focus_opened(struct sway_view *view);
 

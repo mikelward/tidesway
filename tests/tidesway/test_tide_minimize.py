@@ -193,5 +193,116 @@ class RestoreFloatingSplitChildTest(TidewmTest):
         self.assertIn(b["id"], ids_under(ws.get("floating_nodes", [])))
 
 
+class MinimizedFullscreenTest(TidewmTest):
+    """fullscreen enable on a minimized window keeps the state for when it
+    comes back, as tidewm's does, rather than cover its workspace unseen."""
+
+    def test_it_goes_fullscreen_when_it_comes_back(self):
+        ipc = self.connect()
+        ipc.subscribe("window")
+        _, a = self.open_window(ipc, "test.a")
+        _, b = self.open_window(ipc, "test.b")
+        self.command(self.connect(), f"[con_id={b['id']}] minimize enable")
+        ipc.next_event(EVENT_WINDOW, lambda e: e["change"] == "minimize")
+        self.command(self.connect(), f"[con_id={b['id']}] fullscreen enable")
+        ipc.next_event(EVENT_WINDOW, lambda e: e["change"] == "fullscreen_mode")
+        # a, which it doesn't cover, is still shown
+        windows = self.windows()
+        self.assertEqual((windows[a["id"]]["visible"], windows[b["id"]]["visible"],
+                          windows[b["id"]]["fullscreen_mode"]), (True, False, 1))
+        # toggle sees the state it keeps
+        self.command(self.connect(), f"[con_id={b['id']}] fullscreen toggle")
+        self.assertEqual(self.windows()[b["id"]]["fullscreen_mode"], 0)
+        self.command(self.connect(), f"[con_id={b['id']}] fullscreen toggle")
+        self.command(self.connect(), f"[con_id={b['id']}] minimize disable")
+        width = self.connect().request(GET_OUTPUTS)[0]["rect"]["width"]
+        windows = self.windows()
+        self.assertEqual((windows[b["id"]]["visible"], windows[b["id"]]["fullscreen_mode"],
+                          windows[b["id"]]["rect"]["width"]), (True, 1, width))
+
+
+class HeldMinimizedFullscreenTest(TidewmTest):
+    """fullscreen disable on a minimized window the focus guard holds ends
+    the fullscreen it asked for while held: focusing it later doesn't
+    make it fullscreen after all."""
+    CONFIG = "focus_guard enable\n"
+
+    def test_a_disable_while_minimized_ends_a_held_request(self):
+        ipc = self.connect()
+        ipc.subscribe("window")
+        self.command(self.connect(), "grant test.one")
+        self.open_window(ipc, "test.one")
+        _, held = self.open_window(ipc, "test.held")
+        self.assertFalse(self.windows()[held["id"]]["focused"], "it isn't held")
+        for command in ("fullscreen enable", "minimize enable", "fullscreen disable", "focus"):
+            self.command(self.connect(), f"[con_id={held['id']}] {command}")
+        window = self.windows()[held["id"]]
+        self.assertEqual((window["focused"], window["minimized"], window["fullscreen_mode"]),
+                         (True, False, 0))
+
+    def test_a_held_request_is_the_state_it_comes_back_to(self):
+        ipc = self.connect()
+        ipc.subscribe("window")
+        self.command(self.connect(), "grant test.one")
+        self.open_window(ipc, "test.one")
+        _, held = self.open_window(ipc, "test.held")
+        for command in ("fullscreen enable", "minimize enable"):
+            self.command(self.connect(), f"[con_id={held['id']}] {command}")
+        # Minimized, it says it's fullscreen to come back, as one not held does
+        self.assertEqual(self.windows()[held["id"]]["fullscreen_mode"], 1)
+        self.command(self.connect(), f"[con_id={held['id']}] focus")
+        window = self.windows()[held["id"]]
+        self.assertEqual((window["focused"], window["fullscreen_mode"]), (True, 1))
+
+
+class MinimizedLookTest(TidewmTest):
+    """A minimized window isn't shown: it isn't dimmed nor casts a shadow,
+    and doesn't count as a second window that makes the one shown dim."""
+    OUTPUTS = 2
+    CONFIG = "dim_inactive 0.5\nshadows all\nshadow_color #ffffffff\nshadow_blur_radius 8\n"
+
+    def test_it_neither_dims_nor_casts_a_shadow_nor_dims_the_one_shown(self):
+        ipc = self.connect()
+        ipc.subscribe("window")
+        _, a = self.open_window(ipc, "test.a")
+        _, b = self.open_window(ipc, "test.b")
+        self.command(self.connect(), f"[con_id={b['id']}] minimize enable")
+        ipc.next_event(EVENT_WINDOW, lambda e: e["change"] == "minimize")
+        # Focus on the other output, so a is shown alone and unfocused
+        here = self.windows()[a["id"]]["output"]
+        there, = [o["name"] for o in self.connect().request(GET_OUTPUTS) if o["name"] != here]
+        self.command(self.connect(), f"focus output {there}")
+        windows = self.windows()
+        self.assertEqual((windows[a["id"]]["dimmed"], windows[b["id"]]["dimmed"]),
+                         (False, False))
+        self.assertEqual((windows[a["id"]]["shadow"], windows[b["id"]]["shadow"]),
+                         (True, False))
+
+
+class RuleMinimizedGrantTest(TidewmTest):
+    """A window a rule minimizes as it opens stays so though a grant gives
+    it focus: on the grant's workspace, or behind a fullscreen window."""
+    CONFIG = 'for_window [app_id="^test.hidden$"] minimize enable\n'
+
+    def test_a_grant_with_a_workspace_doesnt_bring_it_back(self):
+        ipc = self.connect()
+        ipc.subscribe("window")
+        self.command(self.connect(), "grant --workspace two test.hidden")
+        _, hidden = self.open_window(ipc, "test.hidden")
+        window = self.windows()[hidden["id"]]
+        self.assertEqual((window["visible"], window["minimized"]), (False, True))
+
+    def test_a_grant_behind_a_fullscreen_window_doesnt_bring_it_back(self):
+        ipc = self.connect()
+        ipc.subscribe("window")
+        _, video = self.open_window(ipc, "test.video")
+        self.command(self.connect(), f"[con_id={video['id']}] fullscreen enable")
+        self.command(self.connect(), "grant test.hidden")
+        _, hidden = self.open_window(ipc, "test.hidden")
+        windows = self.windows()
+        self.assertEqual((windows[hidden["id"]]["minimized"],
+                          windows[video["id"]]["fullscreen_mode"]), (True, 1))
+
+
 if __name__ == "__main__":
     unittest.main()

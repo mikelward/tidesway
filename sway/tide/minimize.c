@@ -48,9 +48,17 @@ static void minimize(struct sway_container *con) {
 	// Before focus moves: whether it's the window you're in
 	bool refocus = tide_focus_leaving(view);
 	view->tide.minimized_fullscreen = con->pending.fullscreen_mode;
+	/* A request the focus guard held is the state it comes back to, one
+	 * state while it waits, which coming back hands the guard again if it
+	 * still holds it */
+	if (view->tide.minimized_fullscreen == FULLSCREEN_NONE) {
+		view->tide.minimized_fullscreen = view->tide.fullscreen;
+	}
+	view->tide.fullscreen = FULLSCREEN_NONE;
 	if (con->pending.fullscreen_mode != FULLSCREEN_NONE) {
-		// It covers its output no more, but is still fullscreen to come back
-		container_set_fullscreen(con, FULLSCREEN_NONE);
+		/* It covers its output no more, but is still fullscreen to come
+		 * back: disabled outright, where the focus guard can't defer it */
+		container_fullscreen_disable(con);
 	}
 	view->tide.minimized = true;
 	// Every seat that has it focused moves on, and every seat forgets it
@@ -95,6 +103,25 @@ static void restore(struct sway_container *con) {
 		arrange_workspace(ws);
 	}
 	ipc_event_window(con, "minimize");
+}
+
+bool tide_minimize_defer_fullscreen(struct sway_container *con, int mode) {
+	if (!tide_minimized(con)) {
+		return false;
+	}
+	/* It covers nothing while it waits: the state is for coming back,
+	 * which replaces any request the focus guard held (minimize() took
+	 * one in), so a disable isn't undone by it once it's focused */
+	con->view->tide.fullscreen = FULLSCREEN_NONE;
+	if (con->view->tide.minimized_fullscreen != mode) {
+		con->view->tide.minimized_fullscreen = mode;
+		ipc_event_window(con, "fullscreen_mode");
+	}
+	return true;
+}
+
+bool tide_minimize_wants_fullscreen(struct sway_container *con) {
+	return tide_minimized(con) && con->view->tide.minimized_fullscreen != FULLSCREEN_NONE;
 }
 
 void tide_minimize_unmapped(struct sway_view *view) {

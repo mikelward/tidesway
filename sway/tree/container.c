@@ -19,6 +19,7 @@
 #include "sway/tide/border.h"
 #include "sway/tide/focus.h"
 #include "sway/tide/layout.h"
+#include "sway/tide/minimize.h"
 #include "sway/tide/stack.h"
 #include "sway/tree/arrange.h"
 #include "sway/tree/view.h"
@@ -1307,8 +1308,10 @@ void container_fullscreen_disable(struct sway_container *con) {
 
 void container_set_fullscreen(struct sway_container *con,
 		enum sway_fullscreen_mode mode) {
-	// tide: a window the focus guard holds goes fullscreen once it has focus
-	if (tide_focus_defer_fullscreen(con, mode)) {
+	// tide: a minimized window is fullscreen once it comes back, and one
+	// the focus guard holds once it has focus
+	if (tide_minimize_defer_fullscreen(con, mode)
+			|| tide_focus_defer_fullscreen(con, mode)) {
 		return;
 	}
 	if (con->pending.fullscreen_mode == mode) {
