@@ -1,0 +1,38 @@
+name: track-sway
+
+# Weekly check of swaywm/sway for a newer release tag or new commits on the
+# current release branch past RELEASE_BASE (meson.build). Opens a deduplicated
+# issue when upstream moves: a new release tag is a deliberate rebase of main,
+# and point-release fixes on the release branch are cherry-picked into a PR
+# (tide's docs/dwl-vs-sway.md).
+#
+# Cost and reliability: seconds of a free hosted runner once a week, using only
+# GITHUB_TOKEN (no extra secret).
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: track-sway
+  cancel-in-progress: false
+
+jobs:
+  track-sway:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          # Full history so git log RELEASE_BASE..HEAD can see cherry-picked commits.
+          fetch-depth: 0
+      - name: Check upstream sway for new releases or release-branch commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/track-sway
