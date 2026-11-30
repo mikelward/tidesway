@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Check swaywm/sway for a newer release tag or new commits on the current
+release branch past RELEASE_BASE (meson.build), and open an issue when found.
+
+Pure helpers are kept separate from gh/git calls so track-sway_test.py can
+test the parsing, version comparison, and deduplication logic offline.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+
+UPSTREAM = "swaywm/sway"
+VERSION_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?$")
+
+
+def parse_meson(text):
+    """Return (version, release_base) from meson.build."""
+    ver = re.search(r"^\s*version:\s*'([^']+)'", text, re.M)
+    base = re.search(r"^\s*RELEASE_BASE\s*=\s*'([0-9a-f]{40})'", text, re.M)
+    if not ver or not base:
+        raise ValueError("meson.build is missing version or RELEASE_BASE")
+    return ver.group(1), base.group(1)
+
+
+def parse_version(tag):
+    """Parse a sway release tag like '1.12' or '1.12.1' into (major, minor, patch),
+    or return None for pre-releases and non-release tags."""
+    m = VERSION_RE.match(tag)
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+
+
+def release_branch(version):
+    """Return sway's release branch name for `version` (e.g. '1.12' -> 'v1.12')."""
+    parsed = parse_version(version)
+    if not parsed:
+        raise ValueError(f"cannot derive release branch from version {version!r}")
+    return f"v{parsed[0]}.{parsed[1]}"
+
+
+def newer_tags(tags, current_version):
+    """Return release tags strictly newer than `current_version`, sorted newest first."""
+    cur = parse_version(current_version)
+    if not cur:
+        raise ValueError(f"cannot parse current version {current_version!r}")
+    newer = []
+    for tag in tags:
+        v = parse_version(tag)
+        if v and v > cur:
+            newer.append((v, tag))
+    newer.sort(reverse=True)
+    return [tag for _, tag in newer]
+
+
+def unpicked_commits(upstream_commits, local_log):
+    """Filter out upstream commits already cherry-picked into local main.
+
+    Matches either the standard `git cherry-pick -x` trailer
+    `(cherry picked from commit <sha>)` or an exact commit subject line.
+    """
+    picked_shas = set(re.findall(r"\(cherry picked from commit ([0-9a-f]{7,40})\)", local_log))
+    local_subjects = {line.strip() for line in local_log.splitlines() if line.strip()}
+    remaining = []
+    for c in upstream_commits:
+        sha = c["sha"]
+        subject = c["commit"]["message"].splitlines()[0].strip()
+        if any(sha.startswith(p) for p in picked_shas) or subject in local_subjects:
+            continue
+        remaining.append({"sha": sha, "subject": subject, "url": c["html_url"]})
+    return remaining
+
+
+def run(cmd, check=True):
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"{' '.join(cmd)} failed ({r.returncode}): {r.stderr.strip()}")
+    return r
+
+
+def gh_json(*args):
+    return json.loads(run(["gh", *args]).stdout)
+
+
+def pick_issue(issues, title):
+    """Return an OPEN issue with exact `title` if any, else the first closed exact match, or None."""
+    closed = None
+    for issue in issues:
+        if issue["title"] != title:
+            continue
+        if issue.get("state") == "OPEN":
+            return issue
+        if closed is None:
+            closed = issue
+    return closed
+
+
+def existing_issue(repo, title):
+    """Return an existing issue dict with exact `title` (preferring OPEN), or None."""
+    issues = gh_json("issue", "list", "--repo", repo, "--state", "all",
+                     "--search", f'"{title}" in:title', "--json", "number,title,state,url", "--limit", "50")
+    return pick_issue(issues, title)
+
+
+def main():
+    repo = os.environ.get("GITHUB_REPOSITORY", "mikelward/tidesway")
+    dry_run = "--dry-run" in sys.argv[1:]
+
+    with open("meson.build", encoding="utf-8") as f:
+        version, release_base = parse_meson(f.read())
+    branch = release_branch(version)
+    print(f"tidesway base: sway {version} ({release_base[:12]}, branch {branch})")
+
+    # 1. Check for newer sway release tags.
+    tags_data = gh_json("api", f"repos/{UPSTREAM}/tags?per_page=100")
+    newer = newer_tags([t["name"] for t in tags_data], version)
+    if newer:
+        latest = newer[0]
+        title = f"sway {latest} released"
+        body = (
+            f"Upstream [{UPSTREAM}](https://github.com/{UPSTREAM}/releases/tag/{latest}) "
+            f"tagged `{latest}` (tidesway is currently on `{version}`, `RELEASE_BASE={release_base}`).\n\n"
+            f"Moving to `{latest}` is a rebase of `main` updating `version` and `RELEASE_BASE` in `meson.build`."
+        )
+        found = existing_issue(repo, title)
+        if found:
+            print(f"Release issue already exists: #{found['number']} ({found['state']})")
+        elif dry_run:
+            print(f"[dry-run] would open issue: {title}")
+        else:
+            url = run(["gh", "issue", "create", "--repo", repo, "--title", title, "--body", body]).stdout.strip()
+            print(f"Opened release issue: {url}")
+    else:
+        print(f"No sway release tag newer than {version}.")
+
+    # 2. Check for new commits on sway's release branch past RELEASE_BASE.
+    cmp_res = run(["gh", "api", f"repos/{UPSTREAM}/compare/{release_base}...{branch}"], check=False)
+    if cmp_res.returncode != 0:
+        print(f"Could not compare {release_base[:12]}...{branch} on {UPSTREAM}: {cmp_res.stderr.strip()}")
+        return
+    commits = json.loads(cmp_res.stdout).get("commits", [])
+    if not commits:
+        print(f"No commits on {UPSTREAM} {branch} past {release_base[:12]}.")
+        return
+    has_base = run(["git", "cat-file", "-e", f"{release_base}^{{commit}}"], check=False).returncode == 0
+    rev_range = f"{release_base}..HEAD" if has_base else "HEAD"
+    local_log = run(["git", "log", rev_range, "--format=%s%n%b"]).stdout
+    pending = unpicked_commits(commits, local_log)
+    if not pending:
+        print(f"No unpicked commits on {UPSTREAM} {branch} past {release_base[:12]}.")
+        return
+
+    title = f"sway {branch} has new commits past {version}"
+    lines = [
+        f"Upstream [{UPSTREAM}](https://github.com/{UPSTREAM}/compare/{release_base}...{branch}) "
+        f"has {len(pending)} unpicked commit(s) on `{branch}` past `RELEASE_BASE` (`{release_base[:12]}`):",
+        "",
+    ]
+    for c in pending:
+        lines.append(f"- [`{c['sha'][:10]}`]({c['url']}) {c['subject']}")
+    lines.extend(["", "Cherry-pick with `git cherry-pick -x <sha>` into a PR."])
+    body = "\n".join(lines)
+
+    found = existing_issue(repo, title)
+    if found and found["state"] == "OPEN":
+        if dry_run:
+            print(f"[dry-run] would update issue #{found['number']}: {title}")
+        else:
+            run(["gh", "issue", "edit", str(found["number"]), "--repo", repo, "--body", body])
+            print(f"Updated branch issue #{found['number']}: {found['url']}")
+    elif dry_run:
+        print(f"[dry-run] would open issue: {title}")
+    else:
+        url = run(["gh", "issue", "create", "--repo", repo, "--title", title, "--body", body]).stdout.strip()
+        print(f"Opened branch issue: {url}")
+
+
+if __name__ == "__main__":
+    main()

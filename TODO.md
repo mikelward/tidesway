@@ -48,18 +48,20 @@ this order, one PR each; each makes more of tidewm's suite pass.
     Done (`tide/tidesway.in`, which the harness's `run` now is): tidewm's
     look, the config, then `tidesway.d/*.conf` beside it, where tide can
     put `corner_radius`, which tidewm would fail on.
-  - Then, in tide: its tidesway session (mikelward/tide#495) runs that
+  - ~~Then, in tide: its tidesway session (mikelward/tide#495) runs that
     command; the Appearance page writes `corner_radius` to
-    `tidesway.d/`; and `tide-setup` builds tidesway.
+    `tidesway.d/`; and `tide-setup` builds tidesway.~~ Done.
 - ~~**The color behind windows**~~. Done: tidewm's `rootcolor`, `#222222`,
   where no window or wallpaper is, rather than black unless swaybg runs
   (`sway/tide/background.c`), so `test_effects`' tests of a shadow on it
   and of a window that opens dimmed fading in pass, and so do its two in
   tidewm's floating layout, now that tidesway has it.
-- **Track sway**. A weekly check of swaywm/sway: new commits on the current release
-  branch (`v1.12`) become a PR cherry-picking them; a new release tag becomes an issue,
-  since moving to it is a rebase of `main` (`RELEASE_BASE`). Today `v1.12` has nothing
-  past `1.12`. Why this can't sync as tidewm does: tide's `docs/dwl-vs-sway.md`.
+- ~~**Track sway**~~. Done (`.github/workflows/track-sway.yml`,
+  `.github/track-sway`): a weekly check of `swaywm/sway` opens a deduplicated
+  issue when a newer release tag appears (a deliberate rebase updating
+  `version` and `RELEASE_BASE`) or when unpicked commits land on the current
+  release branch (`v1.12`) for cherry-picking. Why this can't sync as tidewm
+  does: tide's `docs/dwl-vs-sway.md`.
 - ~~**X11 at a fractional scale**~~. Done: tidewm's `xwayland_scaling disable`
   (tide's SPEC §17, Hyprland's `xwayland:force_zero_scaling`), as tidewm's `x11.h`
   does it: a zxdg_output_manager_v1 only Xwayland sees, giving each output's box
