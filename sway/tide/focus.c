@@ -892,17 +892,23 @@ void tide_focus_renamed(struct sway_workspace *ws) {
 	}
 }
 
+static bool unquote(char *s);
+
 /* Reads an option's value, --name=VALUE or --name VALUE, if argv[*i] is
  * --name. Returns 1 for one, 0 for no such option, or -1 for a missing
  * or empty value. */
 static int option(int argc, char **argv, int *i, const char *name, const char **value) {
 	size_t n = strlen(name);
-	const char *arg = argv[*i];
+	char *arg = argv[*i];
 	if (strncmp(arg, name, n) != 0 || (arg[n] && arg[n] != '=')) {
 		return 0;
 	}
 	if (arg[n] == '=') {
-		*value = arg + n + 1;
+		char *val = arg + n + 1;
+		if (val[0] == '"' && !unquote(val)) {
+			return -1;
+		}
+		*value = val;
 	} else if (*i + 1 < argc) {
 		*value = argv[++*i];
 	} else {
