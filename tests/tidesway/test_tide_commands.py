@@ -158,3 +158,40 @@ class ThemeCursorSizeTest(TidewmTest):
     def test_a_theme_without_a_size_keeps_the_size_tidesway_was_given(self):
         self.assertEqual(self.exec_output('exec printf %s "$XCURSOR_SIZE" > "$XDG_RUNTIME_DIR/out"'),
                          b"48")
+
+
+class GrantOptionQuoteTest(TidewmTest):
+    """grant --option="value" strips surrounding quotes from option values."""
+
+    def test_quoted_workspace_and_pid_options_are_unquoted(self):
+        ipc = self.connect()
+        ipc.subscribe("window")
+        self.command(self.connect(), 'grant --workspace="my ws" --pid="42" test.quoted')
+        self.wm.open_window("test.quoted", "test.quoted")
+        win = ipc.next_event(EVENT_WINDOW, lambda e: e["change"] == "new"
+                             and e["container"]["app_id"] == "test.quoted")["container"]
+        self.assertEqual(self.windows()[win["id"]]["workspace"], "my ws")
+        bad = self.connect().request(RUN_COMMAND, 'grant --workspace="" test.empty')
+        self.assertFalse(bad[0]["success"], "empty quoted workspace must be rejected")
+
+
+class FullscreenUnmaximizeTest(TidewmTest):
+    """Unmaximizing a fullscreen window that was maximized while tiled keeps a
+    non-zero floating size after exiting fullscreen."""
+
+    def test_unmaximizing_fullscreen_tiled_maximized_window_keeps_size(self):
+        ipc = self.connect()
+        ipc.subscribe("window")
+        self.wm.open_window("test.maxfs", "test.maxfs")
+        win_id = ipc.next_event(EVENT_WINDOW, lambda e: e["change"] == "new"
+                                and e["container"]["app_id"] == "test.maxfs")["container"]["id"]
+        self.command(self.connect(), f"[con_id={win_id}] maximize enable")
+        self.command(self.connect(), f"[con_id={win_id}] floating enable")
+        reply = self.connect().request(
+            RUN_COMMAND, f"[con_id={win_id}] resize set 420 px 310 px, fullscreen enable")
+        self.assertTrue(all(r["success"] for r in reply), f"{reply}")
+        self.command(self.connect(), f"[con_id={win_id}] maximize disable")
+        self.command(self.connect(), f"[con_id={win_id}] fullscreen disable")
+        rect = self.windows()[win_id]["rect"]
+        self.assertEqual((rect["width"], rect["height"]), (420, 310))
+

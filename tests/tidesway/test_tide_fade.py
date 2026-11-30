@@ -70,6 +70,28 @@ class FadeInTest(FadeHelpers):
         color = self.pixel(*self.middle(second))
         self.assertTrue(nearer(color, DIMMED, BLUE), f"{color} isn't dimmed any more")
 
+    def test_a_fading_out_dim_layer_shrinks_with_its_window(self):
+        self.assertTrue(self.reload(DIM)["success"])
+        first = self.open("test.first")
+        second = self.open("test.second")
+        self.command(self.connect(), f"[con_id={first}] focus")
+        self.settle()
+        self.assertTrue(self.looks(self.pixel(*self.middle(second)), DIMMED))
+        self.assertTrue(self.reload(self.CONFIG)["success"])
+        # Focus second: its dim layer starts a long fade-out while first starts a long fade-in.
+        self.command(self.connect(), f"[con_id={second}] focus")
+        self.command(self.connect(), f"[con_id={second}] floating enable")
+        self.command(self.connect(), f"[con_id={second}] resize set 200 px 200 px")
+        self.command(self.connect(), f"[con_id={second}] move position 0 px 0 px")
+        self.settle()
+        r = self.windows()[second]["rect"]
+        # Just outside second's shrunken bounds (well within its old tile width):
+        # first shows through near BLUE, not covered by a stale dim overlay.
+        outside = self.pixel(r["x"] + r["width"] + 100, r["y"] + r["height"] // 2)
+        self.assertTrue(nearer(outside, BLUE, DIMMED),
+                        f"{outside} outside shrunken window was covered by stale dim layer")
+
+
 
 class RoundedFadeTest(FadeHelpers):
     CONFIG = HOUR + "corner_radius 12\n"

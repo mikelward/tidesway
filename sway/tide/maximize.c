@@ -109,11 +109,13 @@ static void set(struct sway_container *con, bool maximized, bool event) {
 		// A layout places it, so it has no place of its own to go back to
 		view->tide.max_width = view->tide.max_height = 0;
 	} else if (floating && con->pending.fullscreen_mode != FULLSCREEN_NONE) {
-		// Fullscreen gives back the place it had as it went fullscreen
-		con->saved_x = view->tide.max_x;
-		con->saved_y = view->tide.max_y;
-		con->saved_width = view->tide.max_width;
-		con->saved_height = view->tide.max_height;
+		if (view->tide.max_width > 0 && view->tide.max_height > 0) {
+			// Fullscreen gives back the place it had as it went fullscreen
+			con->saved_x = view->tide.max_x;
+			con->saved_y = view->tide.max_y;
+			con->saved_width = view->tide.max_width;
+			con->saved_height = view->tide.max_height;
+		}
 	} else if (floating && !container_is_floating(con)
 			&& (view->tide.max_width <= 0 || view->tide.max_height <= 0)) {
 		// A tile maximized in another layout keeps the area's size, as in tidewm

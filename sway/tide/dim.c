@@ -179,18 +179,19 @@ bool tide_dim_update(struct sway_view *view) {
 		wlr_scene_buffer_set_filter_mode(view->tide_dim.layer, WLR_SCALE_FILTER_NEAREST);
 	}
 	struct wlr_scene_buffer *layer = view->tide_dim.layer;
+	bool visible = shown || (fading_out && width > 0 && height > 0);
 	if (layer) {
-		wlr_scene_node_set_enabled(&layer->node,
-			shown || (fading_out && width > 0 && height > 0));
+		wlr_scene_node_set_enabled(&layer->node, visible);
 	}
-	if (layer && shown) {
-		if (layer->buffer != buffer) {
+	if (layer && visible) {
+		if (shown && layer->buffer != buffer) {
 			wlr_scene_buffer_set_buffer(layer, buffer);
 		}
 		// A rounded window's corners' rows have the dim drawn into them
 		int r = view->tide_look.radius;
+		int h = height - 2 * r;
 		wlr_scene_node_set_position(&layer->node, 0, r);
-		wlr_scene_buffer_set_dest_size(layer, width, height - 2 * r);
+		wlr_scene_buffer_set_dest_size(layer, width, h > 0 ? h : 0);
 	}
 	return on;
 }

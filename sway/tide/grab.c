@@ -280,22 +280,51 @@ static void handle_surface_map(struct wl_listener *listener, void *data) {
 	rebase();
 }
 
+static void restore_keyboard(void) {
+	struct sway_seat *s = seat();
+	// It goes back as no grab or on-demand layer surface would keep it
+	focusing++;
+	struct wlr_layer_surface_v1 *layer = s->focused_layer;
+	if (layer && layer->surface->mapped) {
+		/* The layer surface whose menu it was has it back, which
+		 * seat_set_focus_layer takes as having it already */
+		s->focused_layer = NULL;
+		seat_set_focus_layer(s, layer);
+	} else {
+		struct sway_node *next = seat_get_focus_inactive(s, &root->node);
+		seat_set_focus(s, NULL);
+		if (next) {
+			seat_set_focus(s, next);
+		}
+	}
+	focusing--;
+	transaction_commit_dirty();
+}
+
 /* A surface the grab names unmaps: if the keyboard goes with it, another
- * of the grab's surfaces has it */
+ * of the grab's surfaces has it, or focus goes back where it would without
+ * a grab when none is left mapped. */
 static void handle_surface_unmap(struct wl_listener *listener, void *data) {
 	struct grab_surface *gs = wl_container_of(listener, gs, unmap);
-	if (gs->grab == active && gs->current) {
-		give_keyboard(gs->grab, gs->surface);
+	if (gs->grab != active || !gs->current) {
+		return;
+	}
+	bool keyboard = keyboard_surface() == gs->surface;
+	give_keyboard(gs->grab, gs->surface);
+	if (keyboard && !live(active, gs->surface)) {
+		restore_keyboard();
+		rebase();
 	}
 }
 
-/* A surface the grab names goes. If the keyboard is still on it, as on a
- * menu's, which sway gives back to nothing as it does a window's or a
- * layer surface's, it goes where it would without a grab. */
+/* A surface the grab names goes. If the keyboard was on it (including when
+ * wlr_seat's destroy listener already cleared it to NULL before ours ran),
+ * it goes where it would without a grab. */
 static void handle_surface_destroy(struct wl_listener *listener, void *data) {
 	struct grab_surface *gs = wl_container_of(listener, gs, destroy);
 	struct grab *g = gs->grab;
-	bool keyboard = keyboard_surface() == gs->surface;
+	struct wlr_surface *focused = keyboard_surface();
+	bool keyboard = focused == gs->surface || focused == NULL;
 	surface_free(gs);
 	if (g != active) {
 		return;
@@ -305,24 +334,7 @@ static void handle_surface_destroy(struct wl_listener *listener, void *data) {
 		rebase();
 	}
 	if (keyboard && (!active || !live(active, NULL))) {
-		struct sway_seat *s = seat();
-		// It goes back as no grab or on-demand layer surface would keep it
-		focusing++;
-		struct wlr_layer_surface_v1 *layer = s->focused_layer;
-		if (layer && layer->surface->mapped) {
-			/* The layer surface whose menu it was has it back, which
-			 * seat_set_focus_layer takes as having it already */
-			s->focused_layer = NULL;
-			seat_set_focus_layer(s, layer);
-		} else {
-			struct sway_node *next = seat_get_focus_inactive(s, &root->node);
-			seat_set_focus(s, NULL);
-			if (next) {
-				seat_set_focus(s, next);
-			}
-		}
-		focusing--;
-		transaction_commit_dirty();
+		restore_keyboard();
 	}
 }
 
