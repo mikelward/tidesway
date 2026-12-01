@@ -26,7 +26,8 @@ tidesway is [tide]'s fork of sway, as [tidewm] is tide's fork of dwl: sway
   out as its shadow reaches, or 8 pixels with shadows off; a tile's shadow
   across the edge between the masters and the stack drags that edge. A press
   there doesn't reach the window under it;
-* tidewm's background color, `#222222`, where no window or wallpaper is;
+* tidewm's background color, `#222222`, where no window or wallpaper is,
+  and no swaybg unless an output line gives a background;
 * tidewm's borders: `default_border` gives every window its border, tiled
   and floating, and a reload changes each one's at once; `client.*` colors
   are checked as tidewm checks them, and an urgent window's color wins over

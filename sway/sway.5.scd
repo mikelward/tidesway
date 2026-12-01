@@ -81,7 +81,8 @@ The following commands may only be used in the configuration file.
 
 *swaybg_command* <command>
 	Executes custom background _command_. Default is _swaybg_. Refer to
-	*sway-output*(5) for more information.
+	*sway-output*(5) for more information. tidesway runs it only while an
+	output has a background.
 
 	It can be disabled by setting the command to a single dash:
 	_swaybg\_command -_

@@ -1267,11 +1267,13 @@ bool spawn_swaybg(void) {
 	}
 
 	size_t length = 2;
+	bool any = false; // tide: an output with a background
 	for (int i = 0; i < config->output_configs->length; i++) {
 		struct output_config *oc = config->output_configs->items[i];
 		if (!oc->background) {
 			continue;
 		}
+		any = true;
 		if (strcmp(oc->background_option, "solid_color") == 0) {
 			length += 4;
 		} else if (oc->background_fallback) {
@@ -1279,6 +1281,19 @@ bool spawn_swaybg(void) {
 		} else {
 			length += 6;
 		}
+	}
+
+	// tide: no output has a background, so there's nothing for swaybg to
+	// draw. sway runs one anyway, with no arguments, which stays up as a
+	// child in the compositor's unit for the whole session; tide's shell
+	// draws the wallpaper (tide's SPEC §15) and tidesway its own color
+	// behind it (sway/tide/background.c). One a line before started goes.
+	if (!any) {
+		if (config->swaybg_client != NULL) {
+			sway_log(SWAY_DEBUG, "No output has a background: stopping swaybg");
+			wl_client_destroy(config->swaybg_client);
+		}
+		return true;
 	}
 
 	char **cmd = calloc(length, sizeof(char *));
