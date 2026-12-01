@@ -84,9 +84,17 @@ this order, one PR each; each makes more of tidewm's suite pass.
   linear scaling; tidewm's socket name and GET_VERSION, an answer to any
   message type, a command list running past a failure, and a tree of outputs
   alone (`sway/tide/outputapply.c`, `outputcheck.c`, `ipc.c`).
-- **Session management**: xdg-session-management-v1, as tidewm's *Plan*
-  has it, with the same state and the draft's `xx_session_manager_v1` name
-  for Chromium. Uses wlroots' own if its MR 5321 has merged by then.
+- **Session management**: `xdg-session-management-v1`, as tidewm's *Plan*
+  has it, with the same state under `~/.local/state` and the draft's
+  `xx_session_manager_v1` name for Chromium. Status (2026-12): staging in
+  `wayland-protocols` 1.48+; KWin 6.7.5+ implements it natively; Hyprland
+  has none; wlroots has no helper yet (MR 5321 open; use wlroots' own if
+  merged by then); Chromium speaks only `xx_session_manager_v1` behind
+  `--enable-features=WaylandSessionManagement` (off by default) and most
+  other apps don't speak it yet, so `ReopenedData.qml` stays as fallback.
+  Handle the same edge cases as tidewm (`ReopenedData.qml`/`askForName`
+  coordination, `in_use`, atomic writes + TTL pruning, recreated workspaces,
+  changed outputs, focus guard, and opaque per-app session isolation).
 
 ## Baseline
 
