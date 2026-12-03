@@ -617,7 +617,8 @@ void tide_ws_for_each(void (*f)(struct sway_workspace *ws, void *data),
 	struct tide_group *g;
 	wl_list_for_each(g, &groups, link) {
 		struct sway_workspace *ws = representative(g);
-		if (ws && ws->output && ws->output->enabled) {
+		if (ws && ws->output
+				&& (ws->output->enabled || ws->output == root->fallback_output)) {
 			f(ws, data);
 		}
 	}
@@ -629,6 +630,11 @@ bool tide_ws_persistent(struct sway_workspace *ws) {
 
 void tide_ws_describe(struct sway_workspace *ws, json_object *object) {
 	struct tide_group *g = ws->tide_group;
+	// Workspaces kept on sway's fallback output have no real output (as
+	// tidewm's GET_WORKSPACES sends null), so clients don't invent NOOP-1
+	if (ws->output && ws->output == root->fallback_output) {
+		json_object_object_add(object, "output", NULL);
+	}
 	json_object_object_add(object, "urgent",
 		json_object_new_boolean(g ? g->urgent : ws->urgent));
 	json_object_object_add(object, "persistent",
