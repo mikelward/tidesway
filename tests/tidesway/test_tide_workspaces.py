@@ -302,6 +302,25 @@ class LastOutputTest(TidewmTest):
         names = [(w["name"], w["persistent"]) for w in self.connect().request(GET_WORKSPACES)]
         self.assertIn(("spare", True), names)
 
+    def test_workspaces_stay_listed_while_every_output_is_disabled(self):
+        ipc = self.connect()
+        ipc.subscribe("window")
+        self.command(self.connect(), "persist workspace spare")
+        self.command(self.connect(), "workspace custom")
+        self.open_window(ipc, "test.kept")
+        output, = self.connect().request(GET_OUTPUTS)
+        self.command(self.connect(), f"output {output['name']} disable")
+        listed = {w["name"]: (w["output"], w["persistent"])
+                  for w in self.connect().request(GET_WORKSPACES)}
+        self.assertEqual(listed, {"spare": (None, True), "custom": (None, False)})
+        self.command(self.connect(), f"output {output['name']} enable")
+        listed = {w["name"]: (w["output"], w["persistent"])
+                  for w in self.connect().request(GET_WORKSPACES)}
+        self.assertEqual(listed, {
+            "spare": (output["name"], True),
+            "custom": (output["name"], False),
+        })
+
 
 if __name__ == "__main__":
     unittest.main()
