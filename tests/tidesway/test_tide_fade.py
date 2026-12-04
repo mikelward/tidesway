@@ -6,6 +6,7 @@ long as a test looks, and one of a millisecond is over by then."""
 import unittest
 
 import tidesway  # noqa: F401  (sets up harness)
+from tidesway import NO_BORDER
 from harness import RUN_COMMAND
 from test_tide_dimming import BLUE, DIMMED, STRENGTH, DimOnScreenHelpers
 
@@ -69,6 +70,11 @@ class FadeInTest(FadeHelpers):
         self.assertTrue(nearer(color, BLUE, DIMMED), f"{color} is dimmed already")
         color = self.pixel(*self.middle(second))
         self.assertTrue(nearer(color, DIMMED, BLUE), f"{color} isn't dimmed any more")
+        # Another frame, after wlroots uploads the dim pixel and clears layer->buffer:
+        # the fade must still hold, not snap to full dim
+        self.settle()
+        color = self.pixel(*self.middle(first))
+        self.assertTrue(nearer(color, BLUE, DIMMED), f"{color} snapped to dimmed on later frame")
 
     def test_a_fading_out_dim_layer_shrinks_with_its_window(self):
         self.assertTrue(self.reload(DIM)["success"])
@@ -94,7 +100,7 @@ class FadeInTest(FadeHelpers):
 
 
 class RoundedFadeTest(FadeHelpers):
-    CONFIG = HOUR + "corner_radius 12\n"
+    CONFIG = NO_BORDER + HOUR + "corner_radius 12\n"
 
     def test_a_rounded_windows_corners_rows_fade_in_with_it(self):
         window = self.open("test.app")
@@ -104,6 +110,37 @@ class RoundedFadeTest(FadeHelpers):
         for y in r["y"] + 2, r["y"] + r["height"] // 2, r["y"] + r["height"] - 3:
             color = self.pixel(x, y)
             self.assertTrue(nearer(color, BACKGROUND, BLUE), f"{color} at {x},{y} already shows")
+
+    def test_a_rounded_windows_dim_fades_together_with_its_corners(self):
+        # Open both without a fade so their own fades in don't hide the dim's
+        rounded_dim = NO_BORDER + DIM + "corner_radius 12\n"
+        self.assertTrue(self.reload(rounded_dim)["success"])
+        first = self.open("test.first")
+        second = self.open("test.second")
+        self.settle()
+        r = self.windows()[second]["rect"]
+        self.assertTrue(self.looks(self.pixel(r["x"] + 1, r["y"] + 1), BACKGROUND),
+                        "corner wasn't cut; strips aren't active")
+        self.assertTrue(self.reload(HOUR + rounded_dim)["success"])
+        # Focus first: second starts fading in to dimmed; draw once so wlroots
+        # uploads second's dim pixel and clears layer->buffer
+        self.command(self.connect(), f"[con_id={first}] focus")
+        self.settle()
+        self.pixel(*self.middle(second))
+        x = r["x"] + r["width"] // 2
+        rows = (r["y"] + 2, r["y"] + r["height"] // 2, r["y"] + r["height"] - 3)
+        # On a later frame, top strip, middle and bottom strip all stay near BLUE
+        self.settle()
+        for y in rows:
+            color = self.pixel(x, y)
+            self.assertTrue(nearer(color, BLUE, DIMMED), f"{color} at {x},{y} snapped while fading in")
+        # Focus second while its dim is near 0: its layer stays enabled to fade out,
+        # and the middle must match the top and bottom strips instead of snapping to DIMMED
+        self.command(self.connect(), f"[con_id={second}] focus")
+        self.settle()
+        for y in rows:
+            color = self.pixel(x, y)
+            self.assertTrue(nearer(color, BLUE, DIMMED), f"{color} at {x},{y} snapped while fading out")
 
 
 class ShortFadeTest(FadeHelpers):

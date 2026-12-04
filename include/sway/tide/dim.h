@@ -15,6 +15,7 @@
  */
 
 #include <stdbool.h>
+#include <stdint.h>
 
 struct sway_view;
 struct wlr_scene_buffer;
@@ -22,6 +23,7 @@ struct wlr_scene_buffer;
 // A window's dimming, held in its struct sway_view
 struct tide_dim_view {
 	struct wlr_scene_buffer *layer; // over its content, made when it first dims
+	uint64_t generation; // the dim pixel's generation last given to layer
 	bool exempt; // the dim command's or a rule's: it never dims
 	int content_type; // its surface's, as last committed
 };
