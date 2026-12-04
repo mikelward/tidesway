@@ -811,11 +811,18 @@ struct shadow_tiles {
 	int radius, blur;
 	float scale;
 	float color[4];
+	uint64_t generation;
+	struct wlr_renderer *renderer;
 	struct shadow_pixels *corner, *above, *left;
 };
 
 // One set for rounded windows and one for square ones
 static struct shadow_tiles tiles[2];
+static uint64_t shadow_generation;
+
+// Marks a shadow's buffers in their scene nodes' data: wlroots clears
+// scene_buffer->buffer once it uploads a CPU buffer to a texture
+static char shadow_part_tag;
 
 static void shadow_pixels_destroy(struct wlr_buffer *buffer) {
 	struct shadow_pixels *p = wl_container_of(buffer, p, base);
@@ -851,7 +858,7 @@ bool tide_look_is_strip(struct wlr_scene_buffer *buffer) {
 }
 
 bool tide_look_is_shadow(struct wlr_scene_buffer *buffer) {
-	return buffer->buffer && buffer->buffer->impl == &shadow_pixels_impl;
+	return buffer->node.data == &shadow_part_tag;
 }
 
 static struct shadow_pixels *shadow_pixels_create(int width, int height) {
@@ -905,6 +912,7 @@ static struct shadow_tiles *shadow_tiles(int radius) {
 	int blur = look->shadow_blur_radius;
 	float scale = max_scale();
 	if (t->corner && t->radius == radius && t->blur == blur && t->scale == scale
+			&& t->renderer == server.renderer
 			&& memcmp(t->color, look->shadow_color, sizeof(t->color)) == 0) {
 		return t;
 	}
@@ -946,6 +954,8 @@ static struct shadow_tiles *shadow_tiles(int radius) {
 	t->radius = radius;
 	t->blur = blur;
 	t->scale = scale;
+	t->generation = ++shadow_generation;
+	t->renderer = server.renderer;
 	memcpy(t->color, look->shadow_color, sizeof(t->color));
 	return t;
 }
@@ -1120,6 +1130,7 @@ static bool make_shadow(struct sway_container *con, struct wlr_scene_tree *paren
 			wlr_scene_node_destroy(&shadow->tree->node); // which forgets it
 			return false;
 		}
+		part->node.data = &shadow_part_tag;
 		part->point_accepts_input = shadow_no_input;
 		wlr_scene_buffer_set_transform(part, mirror[i]);
 		// An edge is one pixel stretched along the window's side
@@ -1150,10 +1161,12 @@ static void crop(double *start, double *extent, int size, int length,
 	*extent = end - first;
 }
 
-/* Shows a part at x, y in its shadow's tree, width by height, or as much
+/* Shows part i at x, y in its shadow's tree, width by height, or as much
  * of it as is in clip, if there is one */
-static void place(struct wlr_scene_buffer *part, struct shadow_pixels *pixels,
+static void place(struct tide_look_shadow *shadow, int i,
+		struct shadow_pixels *pixels, uint64_t generation,
 		int x, int y, int width, int height, const struct wlr_box *clip) {
+	struct wlr_scene_buffer *part = shadow->part[i];
 	struct wlr_box whole = {x, y, width, height}, box = whole;
 	bool shown = width > 0 && height > 0
 		&& (!clip || wlr_box_intersection(&box, &whole, clip));
@@ -1161,8 +1174,9 @@ static void place(struct wlr_scene_buffer *part, struct shadow_pixels *pixels,
 	if (!shown) {
 		return;
 	}
-	if (part->buffer != &pixels->base) {
+	if (shadow->part_generation[i] != generation) {
 		wlr_scene_buffer_set_buffer(part, &pixels->base);
+		shadow->part_generation[i] = generation;
 	}
 	struct wlr_fbox source = {0}; // all of it
 	if (!wlr_box_equal(&box, &whole)) {
@@ -1211,15 +1225,14 @@ static void update_shadow(struct sway_container *con, struct sway_container *act
 		wlr_scene_node_set_position(&shadow->tree->node, 0, 0);
 	}
 	int side = blur + r; // a corner reaches under the window's rounded one
-	struct wlr_scene_buffer **part = shadow->part;
-	place(part[0], t->corner, -blur, -blur, side, side, clip);
-	place(part[1], t->corner, width - r, -blur, side, side, clip);
-	place(part[2], t->corner, -blur, height - r, side, side, clip);
-	place(part[3], t->corner, width - r, height - r, side, side, clip);
-	place(part[4], t->above, r, -blur, width - 2 * r, blur, clip);
-	place(part[5], t->above, r, height, width - 2 * r, blur, clip);
-	place(part[6], t->left, -blur, r, blur, height - 2 * r, clip);
-	place(part[7], t->left, width, r, blur, height - 2 * r, clip);
+	place(shadow, 0, t->corner, t->generation, -blur, -blur, side, side, clip);
+	place(shadow, 1, t->corner, t->generation, width - r, -blur, side, side, clip);
+	place(shadow, 2, t->corner, t->generation, -blur, height - r, side, side, clip);
+	place(shadow, 3, t->corner, t->generation, width - r, height - r, side, side, clip);
+	place(shadow, 4, t->above, t->generation, r, -blur, width - 2 * r, blur, clip);
+	place(shadow, 5, t->above, t->generation, r, height, width - 2 * r, blur, clip);
+	place(shadow, 6, t->left, t->generation, -blur, r, blur, height - 2 * r, clip);
+	place(shadow, 7, t->left, t->generation, width, r, blur, height - 2 * r, clip);
 	wlr_scene_node_set_enabled(&shadow->tree->node, true);
 }
 

@@ -71,6 +71,7 @@ struct tide_look_shadow {
 	 * tile's is over or under every tile */
 	struct wlr_scene_tree *tree;
 	struct wlr_scene_buffer *part[8]; // its four corners, then its four edges
+	uint64_t part_generation[8]; // the tiles' generation last given to each part
 	struct wl_listener destroy; // the tree's, whichever tree it's in
 };
 

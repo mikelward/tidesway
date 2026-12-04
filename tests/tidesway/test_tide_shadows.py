@@ -99,6 +99,14 @@ class ActiveShadowTest(TileShadowHelpers):
         self.assertFallsOn(right, left)
         self.assertEqual([w for w, c in self.windows().items() if c["shadow"]], [right])
 
+    def test_a_tiles_shadow_follows_its_opacity_after_it_draws(self):
+        left, right = self.tiles()
+        self.assertFallsOn(right, left)
+        # After drawing, wlroots clears each shadow part's buffer; opacity must still apply
+        self.command(self.connect(), f"[con_id={right}] opacity 0")
+        onto, _ = self.beside(right, left)
+        self.assertPixels([onto[0], onto[4]], BLUE)
+
     def test_a_focused_floating_window_has_the_shadow_and_the_tiles_none(self):
         left, right = self.tiles()
         floating = self.open("test.float")

@@ -40,9 +40,16 @@
 struct dim_pixel {
 	struct wlr_buffer base;
 	uint32_t pixel;
+	uint64_t generation;
+	struct wlr_renderer *renderer;
 };
 
 static struct dim_pixel *dim_pixel;
+static uint64_t dim_generation;
+
+// Marks a window's dim layer in its scene node's data: wlroots clears
+// scene_buffer->buffer once it uploads a CPU buffer to a texture
+static char dim_layer_tag;
 
 static void dim_pixel_destroy(struct wlr_buffer *buffer) {
 	struct dim_pixel *p = wl_container_of(buffer, p, base);
@@ -73,9 +80,11 @@ static const struct wlr_buffer_impl dim_pixel_impl = {
 };
 
 // The pixel for the strength, from 0 to 1, made if it's new
-static struct wlr_buffer *dim_buffer(double strength) {
+static struct wlr_buffer *dim_buffer(double strength, uint64_t *generation) {
 	uint32_t pixel = (uint32_t)lround(strength * 255) << 24;
-	if (dim_pixel && dim_pixel->pixel == pixel) {
+	if (dim_pixel && dim_pixel->pixel == pixel
+			&& dim_pixel->renderer == server.renderer) {
+		*generation = dim_pixel->generation;
 		return &dim_pixel->base;
 	}
 	struct dim_pixel *p = calloc(1, sizeof(*p));
@@ -85,16 +94,19 @@ static struct wlr_buffer *dim_buffer(double strength) {
 	}
 	wlr_buffer_init(&p->base, &dim_pixel_impl, 1, 1);
 	p->pixel = pixel;
+	p->generation = ++dim_generation;
+	p->renderer = server.renderer;
 	if (dim_pixel) {
 		// Freed once the last layer showing it takes the new one
 		wlr_buffer_drop(&dim_pixel->base);
 	}
 	dim_pixel = p;
+	*generation = p->generation;
 	return &p->base;
 }
 
 bool tide_dim_is_layer(struct wlr_scene_buffer *buffer) {
-	return buffer->buffer && buffer->buffer->impl == &dim_pixel_impl;
+	return buffer->node.data == &dim_layer_tag;
 }
 
 // Clicks and the pointer go through the layer to the window under it
@@ -160,7 +172,9 @@ bool tide_dim_update(struct sway_view *view) {
 	int width = con ? con->current.content_width : 0;
 	int height = con ? con->current.content_height : 0;
 	bool shown = on && width > 0 && height > 0;
-	struct wlr_buffer *buffer = shown ? dim_buffer(config->tide_dim_inactive) : NULL;
+	uint64_t generation = 0;
+	struct wlr_buffer *buffer =
+		shown ? dim_buffer(config->tide_dim_inactive, &generation) : NULL;
 	if (shown && !buffer) {
 		shown = false;
 	}
@@ -174,9 +188,11 @@ bool tide_dim_update(struct sway_view *view) {
 			sway_log(SWAY_ERROR, "tide: can't make a window's dim layer");
 			return on;
 		}
+		view->tide_dim.layer->node.data = &dim_layer_tag;
 		view->tide_dim.layer->point_accepts_input = dim_no_input;
 		// One pixel stretched: a bilinear filter would fade it toward the edges
 		wlr_scene_buffer_set_filter_mode(view->tide_dim.layer, WLR_SCALE_FILTER_NEAREST);
+		view->tide_dim.generation = generation;
 	}
 	struct wlr_scene_buffer *layer = view->tide_dim.layer;
 	bool visible = shown || (fading_out && width > 0 && height > 0);
@@ -184,8 +200,9 @@ bool tide_dim_update(struct sway_view *view) {
 		wlr_scene_node_set_enabled(&layer->node, visible);
 	}
 	if (layer && visible) {
-		if (shown && layer->buffer != buffer) {
+		if (shown && view->tide_dim.generation != generation) {
 			wlr_scene_buffer_set_buffer(layer, buffer);
+			view->tide_dim.generation = generation;
 		}
 		// A rounded window's corners' rows have the dim drawn into them
 		int r = view->tide_look.radius;

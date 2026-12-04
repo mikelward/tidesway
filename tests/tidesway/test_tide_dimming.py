@@ -182,6 +182,8 @@ class LinearFilterDimTest(DimOnScreenHelpers):
         first = self.open("test.first")
         second = self.open("test.second")
         self.assertShown({first: True, second: False})
+        # A second frame, after wlroots uploads the dim pixel and clears layer->buffer
+        self.assertShown({first: True, second: False})
 
 
 if __name__ == "__main__":
