@@ -128,5 +128,78 @@ class CloseInMonocleTest(CloseInTabsTest):
     pointer, not one hidden under it."""
     LAYOUT = "layout monocle"
 
+
+class FocusWhyTest(TidewmTest):
+    """The focus guard logs `tide why:` lines on stderr for windows it
+    focuses or leaves unfocused, and grants it drops (tide SPEC §5.4)."""
+    CONFIG = "focus_guard enable\n"
+
+    def log_text(self):
+        self.wm.log.seek(0)
+        return self.wm.log.read()
+
+    def test_focus_guard_logs_granted_held_and_dropped_grants(self):
+        ipc = self.connect()
+        ipc.subscribe("window")
+
+        self.command(self.connect(), "grant test.allowed")
+        self.open_window(ipc, "test.allowed")
+        self.assertIn(
+            "tide why: focus test.allowed: its launch grant held",
+            self.log_text(),
+        )
+
+        # Second window from the focused app is allowed in without a grant
+        self.open_window(ipc, "test.allowed")
+        self.assertIn(
+            "tide why: focus test.allowed: same app as the focused window",
+            self.log_text(),
+        )
+
+        # Unasked window is left unfocused and marked
+        self.open_window(ipc, "test.unasked")
+        self.assertIn(
+            "tide why: leave test.unasked unfocused, marked for attention: nothing asked for it",
+            self.log_text(),
+        )
+
+        # Nameless status popup is left unfocused
+        self.wm.open_window("", "")
+        ipc.next_event(EVENT_WINDOW, lambda e: e["change"] == "new"
+                       and not e["container"]["app_id"])
+        self.assertIn(
+            "tide why: leave nameless window unfocused: status popup",
+            self.log_text(),
+        )
+
+        # Grant with --workspace logs the destination workspace
+        self.command(self.connect(), "grant --workspace work test.ws")
+        self.open_window(ipc, "test.ws")
+        self.assertIn(
+            "tide why: focus test.ws, moving it to workspace work: its launch grant held",
+            self.log_text(),
+        )
+
+        # Moving focus drops active grants with the cause
+        self.command(self.connect(), "grant test.dropped")
+        self.command(self.connect(), "workspace 2")
+        self.assertIn(
+            "tide why: drop the launch grant for test.dropped: focus moved",
+            self.log_text(),
+        )
+
+
+class FocusWhyGuardOffTest(TidewmTest):
+    """With the focus guard off, opening an ordinary window logs no
+    `tide why:` line."""
+
+    def test_guard_off_does_not_log_ordinary_windows(self):
+        ipc = self.connect()
+        ipc.subscribe("window")
+        self.open_window(ipc, "test.plain")
+        self.wm.log.seek(0)
+        self.assertNotIn("tide why:", self.wm.log.read())
+
+
 if __name__ == "__main__":
     unittest.main()

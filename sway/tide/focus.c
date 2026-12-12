@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -193,6 +194,35 @@ static void grant_free(struct grant *g) {
 	free(g);
 }
 
+static const char *view_label(struct sway_view *view) {
+	const char *app = raw_app(view);
+	return app && *app ? app : "nameless window";
+}
+
+static void format_apps(const struct grant *g, char *buf, size_t size) {
+	size_t n = 0;
+	buf[0] = '\0';
+	for (size_t i = 0; i < g->napps && n + 1 < size; i++) {
+		int wrote = snprintf(buf + n, size - n, "%s%s", i ? ", " : "", g->apps[i]);
+		if (wrote < 0) {
+			break;
+		}
+		n += (size_t)wrote < size - n ? (size_t)wrote : size - n - 1;
+	}
+}
+
+/* Logs a focus guard decision on stderr so `tide report-bug` has the
+ * compositor's reasons (tide SPEC §5.4). */
+static void __attribute__((format(printf, 1, 2))) why(const char *fmt, ...) {
+	va_list ap;
+	fputs("tide why: ", stderr);
+	va_start(ap, fmt);
+	vfprintf(stderr, fmt, ap);
+	va_end(ap);
+	fputc('\n', stderr);
+	fflush(stderr);
+}
+
 static bool lapsed(const struct grant *g, uint64_t now) {
 	return now - g->at > grant_us();
 }
@@ -203,6 +233,11 @@ static void expire(void) {
 	uint64_t now = now_us();
 	wl_list_for_each_safe(g, tmp, &grants, link) {
 		if (!g->or_recent && lapsed(g, now)) {
+			if (!g->canceled) {
+				char apps[256];
+				format_apps(g, apps, sizeof(apps));
+				why("drop the launch grant for %s: it lapsed", apps);
+			}
 			grant_free(g);
 		}
 	}
@@ -225,14 +260,32 @@ static bool wildcard(const struct grant *g) {
  * place its window stays, canceled, until it's used or lapses: not a
  * notification's, nor a wildcard that can't tell its window from any
  * other. */
-static void cancel(void) {
+static void cancel(const char *cause) {
 	struct grant *g, *tmp;
+	uint64_t now = now_us();
+	char dropped[256] = "";
+	size_t n = 0;
 	wl_list_for_each_safe(g, tmp, &grants, link) {
+		if (!g->canceled && !lapsed(g, now)) {
+			char apps[128];
+			format_apps(g, apps, sizeof(apps));
+			if (apps[0] && n + 1 < sizeof(dropped)) {
+				int wrote = snprintf(dropped + n, sizeof(dropped) - n,
+					"%s%s", n ? ", " : "", apps);
+				if (wrote > 0) {
+					n += (size_t)wrote < sizeof(dropped) - n
+						? (size_t)wrote : sizeof(dropped) - n - 1;
+				}
+			}
+		}
 		if (g->origin_name && (!wildcard(g) || g->pid)) {
 			g->canceled = true;
 		} else {
 			grant_free(g);
 		}
+	}
+	if (dropped[0]) {
+		why("drop the launch grant for %s: %s", dropped, cause);
 	}
 }
 
@@ -399,9 +452,10 @@ static struct sway_container *most_recent(char **apps, size_t napps) {
 }
 
 // Brings up the most recent window of apps, as the guard, or says there's none
-static bool bring_up(char **apps, size_t napps, const char *why) {
+static bool bring_up(char **apps, size_t napps, const char *cause) {
 	struct sway_container *con = most_recent(apps, napps);
 	if (con) {
+		why("focus %s: %s", view_label(con->view), cause);
 		focus_window(con);
 		return true;
 	}
@@ -410,7 +464,7 @@ static bool bring_up(char **apps, size_t napps, const char *why) {
 		size_t n = strlen(list);
 		snprintf(list + n, sizeof(list) - n, " %s", apps[i]);
 	}
-	sway_log(SWAY_ERROR, "%s: no window of%s to bring up", why, list);
+	sway_log(SWAY_ERROR, "%s: no window of%s to bring up", cause, list);
 	return false;
 }
 
@@ -550,6 +604,7 @@ void tide_focus_open(struct sway_view *view) {
 	if (tide_focus_nameless(view)) {
 		if (guard_on()) {
 			view->tide.held = TIDE_POPUP;
+			why("leave %s unfocused: status popup", view_label(view));
 		}
 		return;
 	}
@@ -561,6 +616,10 @@ void tide_focus_open(struct sway_view *view) {
 		grant_free(g);
 		if (granted_ws) {
 			aim_at(view, 0, granted_ws);
+			why("focus %s, moving it to workspace %s: its launch grant held",
+				view_label(view), granted_ws);
+		} else {
+			why("focus %s: its launch grant held", view_label(view));
 		}
 		return;
 	}
@@ -572,6 +631,8 @@ void tide_focus_open(struct sway_view *view) {
 		grant_free(g);
 		if (placed) {
 			view->tide.held = TIDE_WAITING;
+			why("leave %s unfocused on workspace %s, marked for attention: its launch grant was canceled",
+				view_label(view), place.name);
 			return;
 		}
 	}
@@ -579,12 +640,20 @@ void tide_focus_open(struct sway_view *view) {
 		return;
 	}
 	// Let in, it may take focus
-	if (same_app_as_focused(view)
-			|| (focused_window() && class_in(view, portal_classes, LENGTH(portal_classes)))
-			|| (prompt_may_focus() && class_in(view, prompt_classes, LENGTH(prompt_classes)))) {
+	if (same_app_as_focused(view)) {
+		why("focus %s: same app as the focused window", view_label(view));
+		return;
+	}
+	if (focused_window() && class_in(view, portal_classes, LENGTH(portal_classes))) {
+		why("focus %s: portal dialog while a window has focus", view_label(view));
+		return;
+	}
+	if (prompt_may_focus() && class_in(view, prompt_classes, LENGTH(prompt_classes))) {
+		why("focus %s: authentication prompt after a key press", view_label(view));
 		return;
 	}
 	view->tide.held = TIDE_WAITING;
+	why("leave %s unfocused, marked for attention: nothing asked for it", view_label(view));
 }
 
 bool tide_focus_held(struct sway_view *view) {
@@ -631,7 +700,7 @@ void tide_focus_opened(struct sway_view *view) {
 		 * stays there unfocused */
 		focus_window(view->container);
 	} else if (!was_granted && view->container && focused_window() == view->container) {
-		cancel();
+		cancel("another window took focus");
 	}
 	free(ws);
 	if (view->tide.held == TIDE_WAITING && view->container) {
@@ -668,7 +737,7 @@ void tide_focus_focused(struct sway_node *node) {
 	if (quiet || returned || mapping) {
 		return;
 	}
-	cancel();
+	cancel("focus moved");
 }
 
 void tide_focus_quiet_begin(void) {
@@ -723,7 +792,7 @@ struct sway_container *tide_focus_go(struct sway_workspace *ws) {
 }
 
 void tide_focus_key(void) {
-	cancel();
+	cancel("you pressed a key");
 	last_key = now_us();
 	last_input.at = last_key;
 	last_input.button = false;
@@ -731,7 +800,7 @@ void tide_focus_key(void) {
 }
 
 void tide_focus_click(void) {
-	cancel();
+	cancel("you clicked");
 	last_input.at = now_us();
 	last_input.button = true;
 	last_input.window = 0;
@@ -866,11 +935,14 @@ bool tide_focus_activate(struct sway_view *view) {
 			return false;
 		}
 		// With the guard, whatever focus_on_window_activation says, it's marked
+		why("leave %s unfocused, marked for attention: it asked for focus with no launch grant",
+			view_label(view));
 		view_set_urgent(view, true);
 		transaction_commit_dirty();
 		return true;
 	}
 	grant_free(g);
+	why("focus %s: it asked for focus while its launch grant held", view_label(view));
 	focus_window(view->container);
 	transaction_commit_dirty();
 	return true;
@@ -1127,7 +1199,7 @@ struct cmd_results *tide_cmd_focus_recent(int argc, char **argv) {
 		return error;
 	}
 	// You moving on from anything else
-	cancel();
+	cancel("focus recent");
 	bring_up(apps, napps, "focus recent");
 	free_apps(apps, napps);
 	return cmd_results_new(CMD_SUCCESS, NULL);
