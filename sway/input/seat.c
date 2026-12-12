@@ -29,6 +29,7 @@
 #include "sway/layers.h"
 #include "sway/output.h"
 #include "sway/server.h"
+#include "sway/tide/capture.h"
 #include "sway/tide/cursor.h"
 #include "sway/tide/grab.h"
 #include "sway/tide/keys.h"
@@ -659,6 +660,7 @@ static void seat_update_capabilities(struct sway_seat *seat) {
 			cursor_set_image(seat->cursor, "default", NULL);
 		}
 	}
+	tide_capture_cursor_notify(seat, true);
 }
 
 static void seat_reset_input_config(struct sway_seat *seat,
@@ -1085,6 +1087,7 @@ void seat_configure_xcursor(struct sway_seat *seat) {
 		cursor_set_image(seat->cursor, "default", NULL);
 		wlr_cursor_warp(seat->cursor->cursor, NULL, seat->cursor->cursor->x,
 			seat->cursor->cursor->y);
+		tide_capture_cursor_notify(seat, true);
 	}
 }
 

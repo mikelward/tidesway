@@ -1496,6 +1496,11 @@ These may only be used in the configuration file:
 	A shadow's color where it's darkest, by its window, as _#RRGGBB_ or
 	_#RRGGBBAA_. The default is _#00000044_.
 
+*no\_screen\_share* <namespace>
+	Black out mapped layer-shell surfaces (and their popups) with this
+	namespace in output captures over ext-image-copy-capture. May be given
+	more than once.
+
 # TIDE'S WORKSPACES
 
 As in tidewm, a workspace spans every output: each output shows its own part

@@ -14,9 +14,22 @@
  * captures go unseen: wlroots says nothing of them.
  */
 
+#include <stdbool.h>
+#include <wayland-server-core.h>
 #include <wlr/types/wlr_ext_image_copy_capture_v1.h>
 
+struct sway_seat;
+
 void tide_capture_init(struct wlr_ext_image_copy_capture_manager_v1 *manager);
+
+/* Creates the ext_output_image_capture_source_manager_v1 global so output
+ * captures black out layer surfaces listed by `no_screen_share`. */
+bool tide_capture_output_manager_create(struct wl_display *display);
+
+/* Notifies active cursor capture sessions for seat that its pointer position,
+ * visibility, or image changed (even on hardware-cursor outputs that do not
+ * commit a new output buffer). */
+void tide_capture_cursor_notify(struct sway_seat *seat, bool image_changed);
 
 /* Stops following them, before the display goes: the manager asserts no
  * one listens as it's destroyed */

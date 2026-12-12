@@ -27,6 +27,7 @@
 #include "sway/scene_descriptor.h"
 #include "sway/server.h"
 #include "sway/desktop/transaction.h"
+#include "sway/tide/capture.h"
 #include "sway/tide/dragzone.h"
 #include "sway/tide/focus.h"
 #include "sway/tide/keys.h"
@@ -202,6 +203,7 @@ static void cursor_hide(struct sway_cursor *cursor) {
 	wlr_cursor_unset_image(cursor->cursor);
 	cursor->hidden = true;
 	wlr_seat_pointer_notify_clear_focus(cursor->seat->wlr_seat);
+	tide_capture_cursor_notify(cursor->seat, true);
 }
 
 static int hide_notify(void *data) {
@@ -346,6 +348,7 @@ void pointer_motion(struct sway_cursor *cursor, uint32_t time_msec,
 	}
 
 	wlr_cursor_move(cursor->cursor, device, dx, dy);
+	tide_capture_cursor_notify(cursor->seat, false);
 
 	seatop_pointer_motion(cursor->seat, time_msec);
 }
@@ -595,6 +598,7 @@ static void handle_tablet_tool_position(struct sway_cursor *cursor,
 		wlr_cursor_move(cursor->cursor, input_device->wlr_device, dx, dy);
 		break;
 	}
+	tide_capture_cursor_notify(cursor->seat, false);
 
 	double sx, sy;
 	struct wlr_surface *surface = NULL;
@@ -878,6 +882,7 @@ static void check_constraint_region(struct sway_cursor *cursor) {
 				wlr_cursor_warp_closest(cursor->cursor, NULL,
 					(sx - view->geometry.x) / s + con->pending.content_x,
 					(sy - view->geometry.y) / s + con->pending.content_y);
+				tide_capture_cursor_notify(cursor->seat, false);
 
 				cursor_rebase(cursor);
 			}
@@ -1042,6 +1047,7 @@ void cursor_set_image(struct sway_cursor *cursor, const char *image,
 	} else if (!current_image || strcmp(current_image, image) != 0) {
 		wlr_cursor_set_xcursor(cursor->cursor, cursor->xcursor_manager, image);
 	}
+	tide_capture_cursor_notify(cursor->seat, true);
 }
 
 void cursor_set_image_surface(struct sway_cursor *cursor,
@@ -1062,6 +1068,7 @@ void cursor_set_image_surface(struct sway_cursor *cursor,
 	}
 
 	wlr_cursor_set_surface(cursor->cursor, surface, hotspot_x, hotspot_y);
+	tide_capture_cursor_notify(cursor->seat, true);
 }
 
 void sway_cursor_destroy(struct sway_cursor *cursor) {
@@ -1226,6 +1233,7 @@ void cursor_warp_to_container(struct sway_cursor *cursor,
 
 	wlr_cursor_warp(cursor->cursor, NULL, x, y);
 	cursor_unhide(cursor);
+	tide_capture_cursor_notify(cursor->seat, false);
 }
 
 /**
@@ -1243,6 +1251,7 @@ void cursor_warp_to_workspace(struct sway_cursor *cursor,
 
 	wlr_cursor_warp(cursor->cursor, NULL, x, y);
 	cursor_unhide(cursor);
+	tide_capture_cursor_notify(cursor->seat, false);
 }
 
 uint32_t get_mouse_bindsym(const char *name, char **error) {
@@ -1338,6 +1347,7 @@ static void warp_to_constraint_cursor_hint(struct sway_cursor *cursor) {
 		double ly = (sy - view->geometry.y) / s + con->pending.content_y;
 
 		wlr_cursor_warp(cursor->cursor, NULL, lx, ly);
+		tide_capture_cursor_notify(cursor->seat, false);
 
 		// Warp the pointer as well, so that on the next pointer rebase we don't
 		// send an unexpected synthetic motion event to clients.

@@ -28,6 +28,8 @@ tidesway is [tide]'s fork of sway, as [tidewm] is tide's fork of dwl: sway
   there doesn't reach the window under it;
 * tidewm's background color, `#222222`, where no window or wallpaper is,
   and no swaybg unless an output line gives a background;
+* `no_screen_share <namespace>` to black out matching layer-shell surfaces
+  (and their popups) in output captures over ext-image-copy-capture;
 * tidewm's borders: `default_border` gives every window its border, tiled
   and floating, and a reload changes each one's at once; `client.*` colors
   are checked as tidewm checks them, and an urgent window's color wins over

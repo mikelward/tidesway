@@ -114,6 +114,7 @@ static const struct cmd_handler config_handlers[] = {
 	{ "include", cmd_include },
 	{ "layout_cycle", cmd_layout_cycle }, // tide
 	{ "layout_defaults", cmd_layout_defaults }, // tide
+	{ "no_screen_share", cmd_no_screen_share }, // tide
 	{ "primary_selection", cmd_primary_selection },
 	{ "rebind", cmd_rebind }, // tide
 	{ "resize_grab", cmd_resize_grab }, // tide
