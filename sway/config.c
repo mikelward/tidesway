@@ -184,6 +184,7 @@ void free_config(struct sway_config *config) {
 	free_mode(config->tide_builtin_keys);
 	free_mode(config->tide_safety_keys);
 	tide_names_free(config);
+	list_free_items_and_destroy(config->tide_no_screen_share);
 	free(config->floating_scroll_up_cmd);
 	free(config->floating_scroll_down_cmd);
 	free(config->floating_scroll_left_cmd);
@@ -227,6 +228,7 @@ static void config_defaults(struct sway_config *config) {
 	config->tide_fade_duration = 0; // tide: no fades
 	tide_look_config_init(&config->tide_look); // tide: square, no shadows
 	config->tide_xwayland_unscaled = false; // tide: X11 scaled, as in sway
+	if (!(config->tide_no_screen_share = create_list())) goto cleanup; // tide
 	if (!(config->swaynag_command = strdup("swaynag"))) goto cleanup;
 	config->swaynag_config_errors = (struct swaynag_instance){0};
 	config->swaynag_config_errors.args = "--type error "

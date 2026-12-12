@@ -529,7 +529,7 @@ bool server_init(struct sway_server *server) {
 		return false;
 	}
 	tide_capture_init(server->ext_image_copy_capture_manager_v1); // tide: capture events
-	if (!wlr_ext_output_image_capture_source_manager_v1_create(server->wl_display, 1)) {
+	if (!tide_capture_output_manager_create(server->wl_display)) { // tide: no_screen_share
 		sway_log(SWAY_ERROR, "Failed to create ext output image capture source manager");
 		return false;
 	}

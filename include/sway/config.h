@@ -651,6 +651,8 @@ struct sway_config {
 	struct sway_mode *tide_safety_keys; // tide: to quit, a terminal, the launcher
 	// tide: its named bindings, as bindsym --name lines first name them
 	list_t *tide_named;
+	// tide: layer-shell namespaces blacked out of output capture (no_screen_share)
+	list_t *tide_no_screen_share;
 };
 
 /**

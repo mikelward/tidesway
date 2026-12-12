@@ -35,6 +35,7 @@
 #include "sway/input/seat.h"
 #include "sway/output.h"
 #include "sway/server.h"
+#include "sway/tide/capture.h"
 #include "sway/tide/focus.h"
 #include "sway/tree/arrange.h"
 #include "sway/tree/container.h"
@@ -1320,6 +1321,7 @@ void tide_focus_pointer_start(void) {
 	wl_list_for_each(seat, &server.input->seats, link) {
 		wlr_cursor_warp_closest(seat->cursor->cursor, NULL,
 			best.x + best.width / 2.0, best.y + best.height / 2.0);
+		tide_capture_cursor_notify(seat, false);
 	}
 }
 

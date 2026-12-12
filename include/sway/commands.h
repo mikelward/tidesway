@@ -174,6 +174,7 @@ sway_cmd cmd_maximize;
 sway_cmd cmd_minimize;
 sway_cmd cmd_movestack;
 sway_cmd cmd_nmaster;
+sway_cmd cmd_no_screen_share;
 sway_cmd cmd_persist;
 sway_cmd cmd_resize_grab;
 sway_cmd cmd_single_width;

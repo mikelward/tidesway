@@ -4,6 +4,7 @@
 #include "sway/desktop/transaction.h"
 #include "sway/input/cursor.h"
 #include "sway/input/seat.h"
+#include "sway/tide/capture.h"
 #include "sway/tree/arrange.h"
 #include "sway/tree/view.h"
 #include "sway/tree/workspace.h"
@@ -208,5 +209,6 @@ void seatop_begin_resize_floating_corner(struct sway_seat *seat,
 		e->ref_lx = x;
 		e->ref_ly = y;
 		wlr_cursor_warp_closest(seat->cursor->cursor, NULL, x, y);
+		tide_capture_cursor_notify(seat, false);
 	}
 }
