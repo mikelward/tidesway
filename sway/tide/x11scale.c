@@ -6,20 +6,26 @@
 #include <stdlib.h>
 #include <strings.h>
 #include <wayland-server-core.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/util/box.h>
 #include "config.h"
 #include "log.h"
 #include "sway/commands.h"
 #include "sway/config.h"
+#include "sway/input/cursor.h"
 #include "sway/input/input-manager.h"
 #include "sway/input/seat.h"
 #include "sway/output.h"
 #include "sway/scene_descriptor.h"
 #include "sway/server.h"
+#include "sway/tide/capture.h"
 #include "sway/tide/x11scale.h"
 #include "sway/tree/arrange.h"
 #include "sway/tree/container.h"
@@ -63,6 +69,27 @@ void tide_x11_fini(void) {
 }
 
 void tide_x11_outputs_changed(void) {
+}
+
+bool tide_x11_is_unscaled_surface(struct wlr_surface *surface) {
+	return false;
+}
+
+void tide_x11_apply_cursor(struct sway_cursor *cursor) {
+}
+
+bool tide_x11_cursor_moved(struct sway_cursor *cursor) {
+	return false;
+}
+
+void tide_x11_cursor_frame_done(struct sway_output *output, const struct timespec *when) {
+}
+
+void tide_x11_scale_drag_icon(struct wlr_scene_node *node,
+		struct wlr_drag_icon *icon, double lx, double ly) {
+}
+
+void tide_x11_update_default_cursor(bool force) {
 }
 #else
 
@@ -439,6 +466,193 @@ static const struct wl_client *xwayland_client(void) {
 	return xwayland && xwayland->server ? xwayland->server->client : NULL;
 }
 
+bool tide_x11_is_unscaled_surface(struct wlr_surface *surface) {
+	const struct wl_client *x = xwayland_client();
+	return unscaled && x && surface && surface->resource
+		&& wl_resource_get_client(surface->resource) == x;
+}
+
+static float output_scale_at_layout(double lx, double ly) {
+	struct wlr_output *wlr_output = root && root->output_layout
+		? wlr_output_layout_output_at(root->output_layout, lx, ly) : NULL;
+	if (!wlr_output) {
+		struct sway_seat *seat = input_manager_current_seat();
+		struct sway_workspace *ws = seat ? seat_get_focused_workspace(seat) : NULL;
+		if (ws && ws->output && ws->output->enabled) {
+			wlr_output = ws->output->wlr_output;
+		}
+	}
+	return wlr_output && wlr_output->scale > 0 ? wlr_output->scale : 1.0f;
+}
+
+static float cursor_output_scale(struct sway_cursor *cursor) {
+	if (!cursor || !cursor->cursor) {
+		return 1.0f;
+	}
+	return output_scale_at_layout(cursor->cursor->x, cursor->cursor->y);
+}
+
+static bool xwayland_owns_cursor(void) {
+	const struct wl_client *x = xwayland_client();
+	if (!x || !server.input) {
+		return false;
+	}
+	struct sway_seat *seat;
+	wl_list_for_each(seat, &server.input->seats, link) {
+		if (seat->cursor && seat->cursor->image_surface
+				&& seat->cursor->image_surface->resource
+				&& wl_resource_get_client(seat->cursor->image_surface->resource) == x) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static float default_cursor_scale;
+
+void tide_x11_update_default_cursor(bool force) {
+	if (!server.xwayland.wlr_xwayland || !server.xwayland.xcursor_manager) {
+		return;
+	}
+	/* wlr_xwayland_set_cursor updates the X11 root cursor, which makes
+	 * Xwayland re-emit wl_pointer.set_cursor with the root image and
+	 * clobber an active X11 client cursor. Skip while Xwayland owns it. */
+	if (!force && xwayland_owns_cursor()) {
+		return;
+	}
+	float target = unscaled ? spread() : 1.0f;
+	if (target <= 0) {
+		target = 1.0f;
+	}
+	if (!force && default_cursor_scale == target) {
+		return;
+	}
+	default_cursor_scale = target;
+	wlr_xcursor_manager_load(server.xwayland.xcursor_manager, target);
+	struct wlr_xcursor *xcursor = wlr_xcursor_manager_get_xcursor(
+		server.xwayland.xcursor_manager, "default", target);
+	if (xcursor && xcursor->image_count > 0) {
+		struct wlr_xcursor_image *image = xcursor->images[0];
+		struct wlr_buffer *buffer = wlr_xcursor_image_get_buffer(image);
+		wlr_xwayland_set_cursor(
+			server.xwayland.wlr_xwayland, buffer,
+			image->hotspot_x, image->hotspot_y);
+	}
+}
+
+static struct wlr_output *cursor_wlr_output(struct sway_cursor *cursor) {
+	if (!cursor || !cursor->cursor || !root || !root->output_layout) {
+		return NULL;
+	}
+	struct wlr_output *wlr_output = wlr_output_layout_output_at(
+		root->output_layout, cursor->cursor->x, cursor->cursor->y);
+	if (!wlr_output) {
+		struct sway_seat *seat = cursor->seat ? cursor->seat : input_manager_current_seat();
+		struct sway_workspace *ws = seat ? seat_get_focused_workspace(seat) : NULL;
+		if (ws && ws->output && ws->output->enabled) {
+			wlr_output = ws->output->wlr_output;
+		}
+	}
+	return wlr_output;
+}
+
+void tide_x11_apply_cursor(struct sway_cursor *cursor) {
+	if (!cursor || !cursor->cursor || cursor->hidden || !cursor->image_surface) {
+		return;
+	}
+	if (tide_x11_is_unscaled_surface(cursor->image_surface)) {
+		float s = cursor_output_scale(cursor);
+		struct wlr_buffer *buf = cursor->image_surface->buffer
+			? &cursor->image_surface->buffer->base : NULL;
+		int32_t hx = (int32_t)lroundf((float)cursor->hotspot_x / s);
+		int32_t hy = (int32_t)lroundf((float)cursor->hotspot_y / s);
+		/* wlr_cursor_set_buffer applies one logical size (width/s, height/s)
+		 * across all outputs (wlr_cursor_state is opaque in wlroots 0.20),
+		 * which keeps both halves aligned across a mixed-scale seam just
+		 * like Wayland HiDPI cursors; tide_x11_cursor_moved updates s when
+		 * the hotspot crosses onto another output. */
+		wlr_cursor_set_buffer(cursor->cursor, buf, hx, hy, s);
+		cursor->tide_x11_cursor_scale = s;
+		if (!wl_list_empty(&cursor->image_surface->current.frame_callback_list)) {
+			struct wlr_output *wlr_output = cursor_wlr_output(cursor);
+			if (wlr_output && wlr_output->enabled) {
+				wlr_output_schedule_frame(wlr_output);
+			}
+		}
+		return;
+	}
+	if (cursor->tide_x11_cursor_scale != 0) {
+		cursor->tide_x11_cursor_scale = 0;
+		wlr_cursor_set_surface(cursor->cursor, cursor->image_surface,
+			cursor->hotspot_x, cursor->hotspot_y);
+		wlr_cursor_warp(cursor->cursor, NULL, cursor->cursor->x, cursor->cursor->y);
+	}
+}
+
+bool tide_x11_cursor_moved(struct sway_cursor *cursor) {
+	if (!cursor || !cursor->cursor) {
+		return false;
+	}
+	if (!cursor->hidden && cursor->image_surface
+			&& tide_x11_is_unscaled_surface(cursor->image_surface)) {
+		float s = cursor_output_scale(cursor);
+		if (s != cursor->tide_x11_cursor_scale) {
+			tide_x11_apply_cursor(cursor);
+			return true;
+		}
+	}
+	return false;
+}
+
+void tide_x11_cursor_frame_done(struct sway_output *output, const struct timespec *when) {
+	if (!unscaled || !output || !output->wlr_output || !server.input) {
+		return;
+	}
+	struct sway_seat *seat;
+	wl_list_for_each(seat, &server.input->seats, link) {
+		struct sway_cursor *cursor = seat->cursor;
+		if (!cursor || cursor->hidden || !cursor->image_surface
+				|| cursor->tide_x11_cursor_scale <= 0) {
+			continue;
+		}
+		if (cursor_wlr_output(cursor) == output->wlr_output) {
+			wlr_surface_send_frame_done(cursor->image_surface, when);
+		}
+	}
+}
+
+static void scale_drag_node(struct wlr_scene_node *node, double s) {
+	if (node->type == WLR_SCENE_NODE_BUFFER) {
+		struct wlr_scene_buffer *buffer = wlr_scene_buffer_from_node(node);
+		struct wlr_scene_surface *scene_surface = wlr_scene_surface_try_from_buffer(buffer);
+		if (!scene_surface) {
+			return;
+		}
+		struct wlr_fbox *clip = &buffer->src_box;
+		double width = wlr_fbox_empty(clip) ? scene_surface->surface->current.width : clip->width;
+		double height = wlr_fbox_empty(clip) ? scene_surface->surface->current.height : clip->height;
+		if (width > 0 && height > 0) {
+			wlr_scene_buffer_set_dest_size(buffer, (int)lround(width / s), (int)lround(height / s));
+		}
+	} else if (node->type == WLR_SCENE_NODE_TREE) {
+		struct wlr_scene_node *child;
+		wl_list_for_each(child, &wlr_scene_tree_from_node(node)->children, link) {
+			scale_drag_node(child, s);
+		}
+	}
+}
+
+void tide_x11_scale_drag_icon(struct wlr_scene_node *node,
+		struct wlr_drag_icon *icon, double lx, double ly) {
+	const struct wl_client *x = xwayland_client();
+	if (!node || !icon || !icon->surface || !icon->surface->resource
+			|| !x || wl_resource_get_client(icon->surface->resource) != x) {
+		return;
+	}
+	double s = unscaled ? output_scale_at_layout(lx, ly) : 1.0;
+	scale_drag_node(node, s);
+}
+
 int tide_x11_filter(const struct wl_client *client, const struct wl_global *global) {
 	if (manager && global == manager) {
 		return client == xwayland_client();
@@ -489,6 +703,21 @@ static void update(void) {
 			scene_descriptor_try_get(node, SWAY_SCENE_DESC_XWAYLAND_UNMANAGED);
 		if (menu && menu->surface_scene) {
 			tide_x11_place_unmanaged(menu->wlr_xwayland_surface, menu->surface_scene);
+		}
+	}
+	tide_x11_update_default_cursor(false);
+	if (server.input) {
+		struct sway_seat *seat;
+		wl_list_for_each(seat, &server.input->seats, link) {
+			if (seat->cursor && seat->cursor->image_surface
+					&& (tide_x11_is_unscaled_surface(seat->cursor->image_surface)
+						|| seat->cursor->tide_x11_cursor_scale != 0)) {
+				tide_x11_apply_cursor(seat->cursor);
+				tide_capture_cursor_notify(seat, true);
+			}
+			if (seat->drag_icons) {
+				drag_icons_update_position(seat);
+			}
 		}
 	}
 	transaction_commit_dirty();

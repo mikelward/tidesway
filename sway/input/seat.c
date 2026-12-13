@@ -37,6 +37,7 @@
 #include "sway/tide/minimize.h"
 #include "sway/tide/focus.h"
 #include "sway/tide/workspace.h"
+#include "sway/tide/x11scale.h"
 #include "sway/tree/arrange.h"
 #include "sway/tree/container.h"
 #include "sway/tree/root.h"
@@ -381,6 +382,7 @@ static void drag_icon_update_position(struct sway_seat *seat, struct wlr_scene_n
 		return;
 	case WLR_DRAG_GRAB_KEYBOARD_POINTER:
 		wlr_scene_node_set_position(node, cursor->x, cursor->y);
+		tide_x11_scale_drag_icon(node, wlr_icon, cursor->x, cursor->y);
 		break;
 	case WLR_DRAG_GRAB_KEYBOARD_TOUCH:;
 		struct wlr_touch_point *point =
@@ -389,6 +391,7 @@ static void drag_icon_update_position(struct sway_seat *seat, struct wlr_scene_n
 			return;
 		}
 		wlr_scene_node_set_position(node, seat->touch_x, seat->touch_y);
+		tide_x11_scale_drag_icon(node, wlr_icon, seat->touch_x, seat->touch_y);
 	}
 }
 
@@ -397,6 +400,26 @@ void drag_icons_update_position(struct sway_seat *seat) {
 	wl_list_for_each(node, &seat->drag_icons->children, link) {
 		drag_icon_update_position(seat, node);
 	}
+}
+
+static void drag_detach_icon(struct sway_drag *drag) {
+	wl_list_remove(&drag->icon_commit.link);
+	wl_list_remove(&drag->icon_destroy.link);
+	wl_list_init(&drag->icon_commit.link);
+	wl_list_init(&drag->icon_destroy.link);
+	drag->icon_tree = NULL;
+}
+
+static void drag_handle_icon_commit(struct wl_listener *listener, void *data) {
+	struct sway_drag *drag = wl_container_of(listener, drag, icon_commit);
+	if (drag->icon_tree) {
+		drag_icon_update_position(drag->seat, &drag->icon_tree->node);
+	}
+}
+
+static void drag_handle_icon_destroy(struct wl_listener *listener, void *data) {
+	struct sway_drag *drag = wl_container_of(listener, drag, icon_destroy);
+	drag_detach_icon(drag);
 }
 
 static void drag_handle_destroy(struct wl_listener *listener, void *data) {
@@ -419,6 +442,7 @@ static void drag_handle_destroy(struct wl_listener *listener, void *data) {
 		seat_set_focus_surface(seat, unmanaged, false);
 	}
 
+	drag_detach_icon(drag);
 	drag->wlr_drag->data = NULL;
 	wl_list_remove(&drag->destroy.link);
 	free(drag);
@@ -465,6 +489,8 @@ static void handle_start_drag(struct wl_listener *listener, void *data) {
 
 	drag->destroy.notify = drag_handle_destroy;
 	wl_signal_add(&wlr_drag->events.destroy, &drag->destroy);
+	wl_list_init(&drag->icon_commit.link);
+	wl_list_init(&drag->icon_destroy.link);
 
 	struct wlr_drag_icon *wlr_drag_icon = wlr_drag->icon;
 	if (wlr_drag_icon != NULL) {
@@ -480,6 +506,12 @@ static void handle_start_drag(struct wl_listener *listener, void *data) {
 			wlr_scene_node_destroy(&tree->node);
 			return;
 		}
+
+		drag->icon_tree = tree;
+		drag->icon_commit.notify = drag_handle_icon_commit;
+		wl_signal_add(&wlr_drag_icon->surface->events.commit, &drag->icon_commit);
+		drag->icon_destroy.notify = drag_handle_icon_destroy;
+		wl_signal_add(&wlr_drag_icon->events.destroy, &drag->icon_destroy);
 
 		drag_icon_update_position(seat, &tree->node);
 	}
@@ -1039,16 +1071,7 @@ void seat_configure_xcursor(struct sway_seat *seat) {
 			sway_assert(server.xwayland.xcursor_manager,
 						"Cannot create XCursor manager for theme");
 
-			wlr_xcursor_manager_load(server.xwayland.xcursor_manager, 1);
-			struct wlr_xcursor *xcursor = wlr_xcursor_manager_get_xcursor(
-				server.xwayland.xcursor_manager, "default", 1);
-			if (xcursor != NULL) {
-				struct wlr_xcursor_image *image = xcursor->images[0];
-				struct wlr_buffer *buffer = wlr_xcursor_image_get_buffer(image);
-				wlr_xwayland_set_cursor(
-					server.xwayland.wlr_xwayland, buffer,
-					image->hotspot_x, image->hotspot_y);
-			}
+			tide_x11_update_default_cursor(true);
 		}
 #endif
 	}

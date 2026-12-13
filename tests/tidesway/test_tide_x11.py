@@ -132,5 +132,171 @@ class EnabledOutputTest(x11.X11Helpers):
         self.assertEqual(self.line(client), b"screen 2400 600\n")
 
 
+class CursorHelpers(x11.X11Helpers):
+    """Helpers for testing X11 cursor rendering and capture size."""
+
+    def x11cursor_bin(self):
+        import os
+        build = os.environ.get("BUILD")
+        if build:
+            return os.path.join(build, "tests", "tidesway", "x11cursor")
+        return os.path.join(tidesway.ROOT, "build", "tests", "tidesway", "x11cursor")
+
+    def open_cursor_window(self, size=16, hotspot=4, want_size=(800, 600)):
+        import subprocess
+        from harness import EVENT_WINDOW
+        proc = subprocess.Popen(
+            [self.x11cursor_bin(), "window", str(size), str(hotspot)],
+            env=self.wm.env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            bufsize=0,
+        )
+        self.wm.clients.append(proc)
+        self.addCleanup(proc.stdout.close)
+        self.ipc.next_event(EVENT_WINDOW, lambda e: e["change"] == "new")
+        if want_size:
+            self.wait_line(proc, f"size {want_size[0]} {want_size[1]}\n".encode())
+        return proc
+
+    def wait_line(self, proc, want):
+        import select
+        from harness import TIMEOUT
+        while True:
+            self.assertTrue(select.select([proc.stdout], [], [], TIMEOUT)[0], f"never saw {want!r}")
+            if proc.stdout.readline() == want:
+                return
+
+    def capture_painted(self, output="HEADLESS-1"):
+        import subprocess
+        from harness import TIMEOUT
+        out = subprocess.run(
+            [self.x11cursor_bin(), "painted", output],
+            env=self.wm.env,
+            check=True,
+            capture_output=True,
+            timeout=TIMEOUT,
+        ).stdout.decode().strip()
+        return out
+
+    def capture_cursor_session(self, output="HEADLESS-1", want_w=0):
+        import subprocess
+        from harness import TIMEOUT
+        cmd = [self.x11cursor_bin(), "session", output]
+        if want_w:
+            cmd.append(str(want_w))
+        out = subprocess.run(
+            cmd,
+            env=self.wm.env,
+            check=True,
+            capture_output=True,
+            timeout=TIMEOUT,
+        ).stdout.decode().strip()
+        return out
+
+
+class CursorScalingTest(CursorHelpers):
+    """An X11 client's cursor renders 1:1 in physical pixels under
+    xwayland_scaling disable, updates when the client changes cursors,
+    and scales up again once xwayland_scaling is enabled."""
+    CONFIG = (NO_BORDER
+              + "xwayland_scaling disable\n"
+              + "output HEADLESS-1 mode 800x600@50Hz scale 2\n")
+
+    def test_x11_cursor_is_unscaled_and_rescales_on_reload(self):
+        from harness import RUN_COMMAND
+        proc = self.open_cursor_window(size=16, hotspot=4)
+        self.pointer(("move", "100", "100"), ("click",))
+        self.wait_line(proc, b"click\n")
+        self.windows()
+        # At scale 2 with xwayland_scaling disable, the 16x16 X11 cursor
+        # draws at 16x16 physical pixels (hotspot 4,4 -> top-left at 196,196).
+        self.assertEqual(self.capture_cursor_session(), "16x16 hotspot=4,4")
+        self.assertEqual(self.capture_painted(), "16 16 196 196")
+
+        # Changing the cursor live updates via image_surface_commit + frame_done.
+        proc.stdin.write(b"cursor 24 6\n")
+        proc.stdin.flush()
+        self.wait_line(proc, b"cursor 24 6\n")
+        self.assertEqual(self.capture_cursor_session(want_w=24), "24x24 hotspot=6,6")
+        self.assertEqual(self.capture_painted(), "24 24 194 194")
+
+        # Re-enabling xwayland_scaling scales the same X11 cursor up to 48x48.
+        self.wm.write_config(
+            NO_BORDER + "xwayland_scaling enable\n"
+            + "output HEADLESS-1 mode 800x600@50Hz scale 2\n"
+        )
+        result, = self.connect().request(RUN_COMMAND, "reload")
+        self.assertTrue(result["success"], result)
+        self.wait_line(proc, b"size 400 300\n")
+        self.windows()
+        self.assertEqual(self.capture_cursor_session(), "48x48 hotspot=12,12")
+        self.assertEqual(self.capture_painted(), "48 48 188 188")
+
+
+class FractionalCursorTest(CursorHelpers):
+    """At 1.25x fractional scale, a 20x20 X11 cursor stays 20x20 physical
+    pixels with xwayland_scaling disable, and scales to 25x25 when enabled."""
+    CONFIG = (NO_BORDER
+              + "xwayland_scaling disable\n"
+              + "output HEADLESS-1 mode 800x600@50Hz scale 1.25\n")
+
+    def test_x11_cursor_is_unscaled_at_fractional_scale(self):
+        from harness import RUN_COMMAND
+        proc = self.open_cursor_window(size=20, hotspot=5)
+        self.pointer(("move", "100", "100"), ("click",))
+        self.wait_line(proc, b"click\n")
+        self.windows()
+        self.assertEqual(self.capture_cursor_session(), "20x20 hotspot=5,5")
+        parts = [int(v) for v in self.capture_painted().split()]
+        self.assertEqual((parts[0], parts[1]), (20, 20))
+
+        self.wm.write_config(
+            NO_BORDER + "xwayland_scaling enable\n"
+            + "output HEADLESS-1 mode 800x600@50Hz scale 1.25\n"
+        )
+        result, = self.connect().request(RUN_COMMAND, "reload")
+        self.assertTrue(result["success"], result)
+        self.wait_line(proc, b"size 640 480\n")
+        self.windows()
+        self.assertEqual(self.capture_cursor_session(), "25x25 hotspot=6,6")
+        parts_scaled = [int(v) for v in self.capture_painted().split()]
+        self.assertEqual((parts_scaled[0], parts_scaled[1]), (25, 25))
+
+
+class TwoOutputCursorTest(CursorHelpers):
+    """Moving an X11 cursor between a scale-1 output and a scale-2 output
+    keeps it at 16x16 physical pixels on both."""
+    OUTPUTS = 2
+    CONFIG = (NO_BORDER
+              + "xwayland_scaling disable\n"
+              + "output HEADLESS-1 mode 800x600@50Hz scale 1 position 0 0\n"
+              + "output HEADLESS-2 mode 800x600@50Hz scale 2 position 800 0\n")
+
+    def test_x11_cursor_stays_unscaled_across_outputs(self):
+        self.command(self.connect(), "focus output HEADLESS-1")
+        p1 = self.open_cursor_window(size=16, hotspot=4)
+        self.command(self.connect(), "focus output HEADLESS-2")
+        p2 = self.open_cursor_window(size=16, hotspot=4)
+
+        self.pointer(("move", "100", "100"), ("click",))
+        self.wait_line(p1, b"click\n")
+        self.windows()
+        self.assertEqual(self.capture_cursor_session("HEADLESS-1"), "16x16 hotspot=4,4")
+        self.assertEqual(self.capture_painted("HEADLESS-1"), "16 16 96 96")
+
+        self.pointer(("move", "900", "100"), ("click",))
+        self.wait_line(p2, b"click\n")
+        self.windows()
+        self.assertEqual(self.capture_cursor_session("HEADLESS-2"), "16x16 hotspot=4,4")
+        self.assertEqual(self.capture_painted("HEADLESS-2"), "16 16 196 196")
+
+        self.pointer(("move", "100", "100"), ("click",))
+        self.wait_line(p1, b"click\n")
+        self.windows()
+        self.assertEqual(self.capture_cursor_session("HEADLESS-1"), "16x16 hotspot=4,4")
+        self.assertEqual(self.capture_painted("HEADLESS-1"), "16 16 96 96")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -23,3 +23,28 @@ executable(
 	dependencies: [wayland_client],
 	install: false,
 )
+
+if wlroots_features['xwayland']
+	copy_capture_xml = wl_protocol_dir / 'staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml'
+	copy_capture_src = [
+		custom_target(
+			'test_copy_capture_c',
+			input: copy_capture_xml,
+			output: 'ext-image-copy-capture-v1-protocol.c',
+			command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+		),
+		custom_target(
+			'test_copy_capture_client_h',
+			input: copy_capture_xml,
+			output: 'ext-image-copy-capture-v1-client-protocol.h',
+			command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+		),
+	]
+
+	executable(
+		'x11cursor',
+		['x11cursor.c'] + wl_protos_src + copy_capture_src,
+		dependencies: [wayland_client, xcb],
+		install: false,
+	)
+endif

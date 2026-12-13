@@ -46,6 +46,32 @@ void tide_x11_fini(void);
 // The config's xwayland_scaling, now in force: after a reload
 void tide_x11_apply(void);
 
+struct sway_cursor;
+struct timespec;
+struct wlr_drag_icon;
+struct wlr_scene_node;
+
+/* Whether surface belongs to Xwayland while xwayland_scaling disable is active */
+bool tide_x11_is_unscaled_surface(struct wlr_surface *surface);
+
+/* Apply an unscaled X11 cursor surface to wlr_cursor at the output's scale,
+ * or restore wlr_cursor_set_surface when scaling is re-enabled */
+void tide_x11_apply_cursor(struct sway_cursor *cursor);
+
+/* Update an unscaled X11 cursor after pointer motion.
+ * Returns true if an active cursor image was re-applied at a new scale. */
+bool tide_x11_cursor_moved(struct sway_cursor *cursor);
+
+/* Send wl_surface.frame done to unscaled X11 cursor surfaces on output */
+void tide_x11_cursor_frame_done(struct sway_output *output, const struct timespec *when);
+
+/* Scale an X11 drag icon's scene tree for the output at (lx, ly) */
+void tide_x11_scale_drag_icon(struct wlr_scene_node *node,
+	struct wlr_drag_icon *icon, double lx, double ly);
+
+/* Load Xwayland's default root cursor at the scale X11 uses */
+void tide_x11_update_default_cursor(bool force);
+
 #if WLR_HAS_XWAYLAND
 struct wlr_xwayland_surface;
 struct wlr_scene_surface;

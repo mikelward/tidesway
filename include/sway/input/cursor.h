@@ -69,6 +69,8 @@ struct sway_cursor {
 
 	struct wl_listener request_set_cursor;
 	struct wl_listener image_surface_destroy;
+	struct wl_listener image_surface_commit;
+	float tide_x11_cursor_scale;
 
 	struct wl_listener constraint_commit;
 
