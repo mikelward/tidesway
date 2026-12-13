@@ -47,6 +47,7 @@
 #include "sway/scene_descriptor.h"
 #include "sway/server.h"
 #include "sway/tide/capture.h"
+#include "sway/tide/x11scale.h"
 #include "sway/tree/container.h"
 #include "sway/tree/root.h"
 #include "sway/tree/view.h"
@@ -343,13 +344,15 @@ static struct cursor_snapshot snapshot_seat_cursor(struct tide_cursor_source *cs
 				|| sc->image_surface->current.height <= 0) {
 			return snap;
 		}
+		bool x11_unscaled = tide_x11_is_unscaled_surface(sc->image_surface);
+		float surface_scale = x11_unscaled ? 1.0f : scale;
+		int32_t dx = x11_unscaled ? 0 : sc->image_surface->current.dx;
+		int32_t dy = x11_unscaled ? 0 : sc->image_surface->current.dy;
 		snap.surface = sc->image_surface;
-		snap.width = (uint32_t)ceil(sc->image_surface->current.width * scale);
-		snap.height = (uint32_t)ceil(sc->image_surface->current.height * scale);
-		snap.hotspot_x = (int32_t)round(
-			(sc->hotspot_x - sc->image_surface->current.dx) * scale);
-		snap.hotspot_y = (int32_t)round(
-			(sc->hotspot_y - sc->image_surface->current.dy) * scale);
+		snap.width = (uint32_t)ceil(sc->image_surface->current.width * surface_scale);
+		snap.height = (uint32_t)ceil(sc->image_surface->current.height * surface_scale);
+		snap.hotspot_x = (int32_t)round((sc->hotspot_x - dx) * surface_scale);
+		snap.hotspot_y = (int32_t)round((sc->hotspot_y - dy) * surface_scale);
 	} else if (sc->image && sc->xcursor_manager) {
 		wlr_xcursor_manager_load(sc->xcursor_manager, scale);
 		struct wlr_xcursor *xc = wlr_xcursor_manager_get_xcursor(
@@ -525,6 +528,9 @@ static void cursor_source_update(struct tide_cursor_source *csrc, bool emit_fram
 void tide_capture_cursor_notify(struct sway_seat *seat, bool image_changed) {
 	if (!seat || !seat->wlr_seat) {
 		return;
+	}
+	if (!image_changed && seat->cursor && tide_x11_cursor_moved(seat->cursor)) {
+		image_changed = true;
 	}
 	struct tide_output_source *osrc;
 	wl_list_for_each(osrc, &output_sources, link) {

@@ -1015,14 +1015,33 @@ static void handle_image_surface_destroy(struct wl_listener *listener,
 	cursor_rebase(cursor);
 }
 
+static void handle_image_surface_commit(struct wl_listener *listener,
+		void *data) {
+	struct sway_cursor *cursor =
+		wl_container_of(listener, cursor, image_surface_commit);
+	if (!cursor->image_surface
+			|| !tide_x11_is_unscaled_surface(cursor->image_surface)) {
+		return;
+	}
+	cursor->hotspot_x -= cursor->image_surface->current.dx;
+	cursor->hotspot_y -= cursor->image_surface->current.dy;
+	if (!cursor->hidden) {
+		tide_x11_apply_cursor(cursor);
+		tide_capture_cursor_notify(cursor->seat, true);
+	}
+}
+
 static void set_image_surface(struct sway_cursor *cursor,
 		struct wlr_surface *surface) {
 	wl_list_remove(&cursor->image_surface_destroy.link);
+	wl_list_remove(&cursor->image_surface_commit.link);
 	cursor->image_surface = surface;
 	if (surface) {
 		wl_signal_add(&surface->events.destroy, &cursor->image_surface_destroy);
+		wl_signal_add(&surface->events.commit, &cursor->image_surface_commit);
 	} else {
 		wl_list_init(&cursor->image_surface_destroy.link);
+		wl_list_init(&cursor->image_surface_commit.link);
 	}
 }
 
@@ -1034,6 +1053,7 @@ void cursor_set_image(struct sway_cursor *cursor, const char *image,
 
 	const char *current_image = cursor->image;
 	set_image_surface(cursor, NULL);
+	cursor->tide_x11_cursor_scale = 0;
 	cursor->image = image;
 	cursor->hotspot_x = cursor->hotspot_y = 0;
 	cursor->image_client = client;
@@ -1067,7 +1087,12 @@ void cursor_set_image_surface(struct sway_cursor *cursor,
 		return;
 	}
 
-	wlr_cursor_set_surface(cursor->cursor, surface, hotspot_x, hotspot_y);
+	if (tide_x11_is_unscaled_surface(surface)) {
+		tide_x11_apply_cursor(cursor);
+	} else {
+		cursor->tide_x11_cursor_scale = 0;
+		wlr_cursor_set_surface(cursor->cursor, surface, hotspot_x, hotspot_y);
+	}
 	tide_capture_cursor_notify(cursor->seat, true);
 }
 
@@ -1079,6 +1104,7 @@ void sway_cursor_destroy(struct sway_cursor *cursor) {
 	wl_event_source_remove(cursor->hide_source);
 
 	wl_list_remove(&cursor->image_surface_destroy.link);
+	wl_list_remove(&cursor->image_surface_commit.link);
 	wl_list_remove(&cursor->hold_begin.link);
 	wl_list_remove(&cursor->hold_end.link);
 	wl_list_remove(&cursor->pinch_begin.link);
@@ -1131,6 +1157,8 @@ struct sway_cursor *sway_cursor_create(struct sway_seat *seat) {
 
 	wl_list_init(&cursor->image_surface_destroy.link);
 	cursor->image_surface_destroy.notify = handle_image_surface_destroy;
+	wl_list_init(&cursor->image_surface_commit.link);
+	cursor->image_surface_commit.notify = handle_image_surface_commit;
 
 	wl_signal_add(&wlr_cursor->events.hold_begin, &cursor->hold_begin);
 	cursor->hold_begin.notify = handle_pointer_hold_begin;

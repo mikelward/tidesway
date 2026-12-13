@@ -32,6 +32,7 @@
 #include "sway/tide/fade.h"
 #include "sway/tide/look.h"
 #include "sway/tide/output.h"
+#include "sway/tide/x11scale.h"
 #include "sway/scene_descriptor.h"
 #include "sway/server.h"
 #include "sway/tree/arrange.h"
@@ -397,6 +398,8 @@ static void handle_frame(struct wl_listener *listener, void *user_data) {
 	wlr_scene_output_for_each_buffer(output->scene_output, send_frame_done_iterator, &data);
 	// tide: and to surfaces shown only in a window's rounded corners' rows
 	tide_look_frame_done(output, &data.when);
+	// tide: and to unscaled X11 cursor surfaces shown via wlr_cursor_set_buffer
+	tide_x11_cursor_frame_done(output, &data.when);
 }
 
 void update_output_manager_config(struct sway_server *server) {

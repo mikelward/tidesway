@@ -78,6 +78,9 @@ struct sway_drag {
 	struct sway_seat *seat;
 	struct wlr_drag *wlr_drag;
 	struct wl_listener destroy;
+	struct wlr_scene_tree *icon_tree;
+	struct wl_listener icon_commit;
+	struct wl_listener icon_destroy;
 };
 
 struct sway_seat {
