@@ -730,7 +730,7 @@ struct sway_workspace *workspace_auto_back_and_forth(
 	if (config->auto_back_and_forth && active_ws && active_ws == workspace &&
 			seat->prev_workspace_name) {
 		struct sway_workspace *new_ws =
-			workspace_by_name(seat->prev_workspace_name);
+			tide_ws_find(seat->prev_workspace_name); // tide: literal name
 		workspace = new_ws ?
 			new_ws :
 			workspace_create(NULL, seat->prev_workspace_name);

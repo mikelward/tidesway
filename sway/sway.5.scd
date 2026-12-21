@@ -344,7 +344,10 @@ set|plus|minus|toggle <amount>
 	A reload sent over IPC has happened by the time its reply comes.
 
 *rename* workspace [<old_name>] to <new_name>
-	Rename either <old_name> or the focused workspace to the <new_name>
+	Rename either <old_name> or the focused workspace to the <new_name>. In
+	tidesway, _back\_and\_forth_ follows the rename, case-only renames are
+	allowed, and either name may be in double quotes or a sway workspace
+	keyword (_next_, _prev_, _back\_and\_forth_, _current_, _number_).
 
 *resize* shrink|grow up|right|down|left|width|height [<amount> [px|ppt]]
 	Resizes the currently focused container by _amount_, specified in pixels or

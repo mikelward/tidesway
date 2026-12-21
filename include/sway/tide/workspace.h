@@ -74,8 +74,9 @@ bool tide_ws_evacuate(struct sway_output *output);
 // ws's part's urgency changed: its workspace's, by every part's
 void tide_ws_urgency(struct sway_workspace *ws);
 
-// ws was renamed: so is every other part of its workspace
-void tide_ws_renamed(struct sway_workspace *ws);
+// ws was renamed from old_name: so is every other part of its workspace,
+// and any seat's previous workspace name matching old_name
+void tide_ws_renamed(struct sway_workspace *ws, const char *old_name);
 
 // Whether a workspace event from sway's code goes out: the workspace's
 // own, not a part's, as tidewm sends them
@@ -106,8 +107,12 @@ void tide_ws_describe(struct sway_workspace *ws, json_object *object);
 struct cmd_results *tide_ws_quoted_name(int argc, char **argv, char **quoted);
 
 // Whether command's arguments reach it with their quotes, as tidewm reads
-// them: the above's, and grant's
+// them: the above's, rename's, and grant's
 bool tide_keeps_quotes(const char *command);
+
+// The existing workspace literally named name (ignoring case), on the
+// focused output, or NULL; does not resolve next/prev/back_and_forth
+struct sway_workspace *tide_ws_find(const char *name);
 
 // The workspace named name, ignoring case, made if there's none
 struct sway_workspace *tide_ws_named(const char *name);
