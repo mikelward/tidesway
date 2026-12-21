@@ -515,7 +515,7 @@ static struct cmd_results *cmd_move_container(bool no_auto_back_and_forth,
 					// if target workspace is the current one
 					free(ws_name);
 					ws_name = strdup(seat->prev_workspace_name);
-					ws = workspace_by_name(ws_name);
+					ws = tide_ws_find(ws_name); // tide: literal name
 				}
 			}
 		}

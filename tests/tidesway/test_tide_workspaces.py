@@ -322,5 +322,59 @@ class LastOutputTest(TidewmTest):
         })
 
 
+class RenameTest(TwoOutputHelpers):
+    def test_back_and_forth_follows_a_renamed_workspace(self):
+        self.command(self.connect(), "workspace i")
+        _, kept = self.open_window(self.ipc, "test.kept")
+        self.command(self.connect(), "workspace in")
+        _, moved = self.open_window(self.ipc, "test.moved")
+        self.command(self.connect(), "rename workspace i to ci")
+        self.command(self.connect(), "workspace back_and_forth")
+        outputs = {o["name"]: o["current_workspace"] for o in self.connect().request(GET_OUTPUTS)}
+        self.assertEqual(outputs, {self.left: "ci", self.right: "ci"})
+        self.assertEqual(self.workspace_names(), ["ci", "in"])
+        self.assertTrue(self.windows()[kept["id"]]["visible"])
+        # Moving to back_and_forth also follows a rename of the previous workspace
+        self.command(self.connect(), "rename workspace in to inbox")
+        self.command(self.connect(), f"[con_id={kept['id']}] move to workspace back_and_forth")
+        self.assertEqual(self.window_place(kept["id"]), (self.left, "inbox"))
+        self.assertEqual(self.workspace_names(), ["ci", "inbox"])
+        self.assertEqual(self.window_place(moved["id"]), (self.left, "inbox"))
+
+    def test_case_only_rename_changes_every_part(self):
+        self.command(self.connect(), "persist workspace other")
+        self.command(self.connect(), "workspace ci")
+        ipc = self.connect()
+        ipc.subscribe("workspace")
+        self.command(self.connect(), "rename workspace ci to CI")
+        event = ipc.next_event(EVENT_WORKSPACE, lambda e: e["change"] == "rename")
+        self.assertEqual(event["current"]["name"], "CI")
+        self.assertEqual(self.workspace_names(), ["other", "CI"])
+        self.assertEqual(self.parts(), {self.left: ["CI", "other"], self.right: ["CI", "other"]})
+        # Exact same name succeeds without error; colliding with another ignoring case fails
+        reply, = self.connect().request(RUN_COMMAND, "rename workspace CI to CI")
+        self.assertTrue(reply["success"])
+        reply, = self.connect().request(RUN_COMMAND, "rename workspace other to ci")
+        self.assertFalse(reply["success"])
+
+    def test_rename_to_and_from_reserved_and_quoted_names(self):
+        self.command(self.connect(), "persist workspace keep")
+        self.command(self.connect(), "workspace start")
+        for old, new in (
+            ("start", "next"),
+            ("next", "back_and_forth"),
+            ("back_and_forth", "to"),
+            ('"to"', "number"),
+            ("number", "done"),
+        ):
+            with self.subTest(old=old, new=new):
+                self.command(self.connect(), f"rename workspace {old} to {new}")
+                self.assertEqual(self.workspace_names(), ["keep", new])
+                self.assertEqual(self.parts(), {self.left: sorted(["keep", new]),
+                                                self.right: sorted(["keep", new])})
+        reply, = self.connect().request(RUN_COMMAND, 'rename workspace to ""')
+        self.assertFalse(reply["success"])
+
+
 if __name__ == "__main__":
     unittest.main()
