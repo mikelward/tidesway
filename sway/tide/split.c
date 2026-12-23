@@ -1,19 +1,19 @@
 /*
- * Dragging the master/stack edge, as tidewm's split.h has it (tide's SPEC
- * §6.6): a plain left press within resize_grab pixels either side of the
- * edge between the masters and the stack, or on a shadow across it, drags
- * it, setting mfact, until a button comes up. threecol's centered master
- * grows or shrinks both ways from either side, and a lone window's sides
- * drag its width, centered. The pointer shows a resize cursor over the
- * zone, where the windows don't get it.
- * Anything over the edge takes the press as usual: a floating window, a
- * layer surface or a window's popup; so does a press on an output that
- * isn't focused, under a fullscreen or maximized window, or while a popup
- * grabs the pointer.
+ * Dragging interior column edges, as tidewm's split.h has it (tide's SPEC
+ * §6.6): a plain left press within resize_grab pixels either side of an
+ * interior column edge, or on a shadow across it, drags only that edge
+ * until a button comes up. A centered lone window's sides drag its width,
+ * centered; full-width lone windows have no screen-edge drag. The pointer
+ * shows a resize cursor over the zone, where the windows don't get it.
+ * Anything over the tiles takes the press as usual: a floating window, a
+ * top/overlay layer surface or layer popup, or a window's popup; so does a
+ * press on an output that isn't focused, under a fullscreen or maximized
+ * window, or while a popup grabs the pointer.
  */
 #include <math.h>
 #include <stdlib.h>
 #include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_seat.h>
 #include "log.h"
@@ -21,6 +21,7 @@
 #include "sway/desktop/transaction.h"
 #include "sway/input/cursor.h"
 #include "sway/input/seat.h"
+#include "sway/layers.h"
 #include "sway/output.h"
 #include "sway/server.h"
 #include "sway/tide/layout.h"
@@ -186,12 +187,18 @@ static bool zone(struct sway_seat *seat, struct sway_node *node,
 	if (!*ws) {
 		return false;
 	}
-	/* What's over the tiles takes the press: a layer surface or its popup,
-	 * an unmanaged window, a floating window, or a window's popup */
+	/* What's over the tiles takes the press: a top or overlay layer surface
+	 * or any layer popup, an unmanaged window, a floating window, or a
+	 * window's popup. Background and bottom layers (wallpapers) sit under
+	 * the tiles, so a lone window's shadow over one still drags. */
 	if (!node) {
-		return false;
-	}
-	if (node->type == N_CONTAINER) {
+		struct wlr_layer_surface_v1 *layer =
+			surface ? toplevel_layer_surface_from_surface(surface) : NULL;
+		if (!layer || layer->current.layer > ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM
+				|| wlr_surface_get_root_surface(surface) != layer->surface) {
+			return false;
+		}
+	} else if (node->type == N_CONTAINER) {
 		struct sway_container *con = node->sway_container;
 		if (container_is_floating_or_child(con) || (surface && con->view
 				&& wlr_surface_get_root_surface(surface) != con->view->surface)) {
@@ -201,17 +208,25 @@ static bool zone(struct sway_seat *seat, struct sway_node *node,
 		return false;
 	}
 	double x = seat->cursor->cursor->x;
-	struct tide_edge edges[2];
-	int n = tide_edges(*ws, edges);
+	struct tide_edge edges[16];
+	int n = tide_edges(*ws, edges), best = -1;
+	double best_dist = 0;
 	for (int i = 0; i < n; i++) {
 		int left, right;
 		reach(seat, *ws, &edges[i], g, &left, &right);
 		if (x >= edges[i].x - left && x < edges[i].x + right) {
-			*edge = edges[i];
-			return true;
+			double dist = fabs(x - edges[i].x);
+			if (best < 0 || dist < best_dist) {
+				best = i;
+				best_dist = dist;
+			}
 		}
 	}
-	return false;
+	if (best < 0) {
+		return false;
+	}
+	*edge = edges[best];
+	return true;
 }
 
 bool tide_split_press(struct sway_seat *seat, struct sway_node *node,
@@ -239,7 +254,7 @@ bool tide_split_press_tile(struct sway_seat *seat, struct sway_container *con) {
 			|| tide_maximize_covers(ws)) {
 		return false;
 	}
-	struct tide_edge edges[2];
+	struct tide_edge edges[16];
 	int n = tide_edges(ws, edges), best = 0;
 	double x = seat->cursor->cursor->x;
 	if (!n) {

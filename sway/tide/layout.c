@@ -122,6 +122,7 @@ static void defaults_for(struct tide_workspace *t, struct sway_output *output) {
 	t->lt[1] = lt == TIDE_FLOATING ? TIDE_TILE : TIDE_FLOATING;
 	t->sellt = 0;
 	t->single = 0;
+	t->col_n = 0;
 	mode_defaults(lt, &t->mfact, &t->nmaster);
 }
 
@@ -369,6 +370,49 @@ static void tile(struct tide_workspace *t, struct wlr_box area, list_t *leaves) 
 	}
 }
 
+/* Column weights for multi-column layouts (threecol with 2+ stack windows,
+ * twocol with 2+ columns), into w[0..k-1] summing to 1. Returns k, or 0 for
+ * single-column or plain 2-column mfact layouts. */
+static int col_weights(struct tide_workspace *t, enum tide_layout lt, int n, double w[16]) {
+	if (lt == TIDE_THREECOL) {
+		int nm = TIDE_MIN(TIDE_MAX(t->nmaster, 1), n);
+		if (n - nm < 2) {
+			return 0;
+		}
+		if (t->col_n == 3) {
+			memcpy(w, t->col_w, 3 * sizeof(w[0]));
+			return 3;
+		}
+		w[0] = (1.0 - t->mfact) / 2.0;
+		w[1] = t->mfact;
+		w[2] = (1.0 - t->mfact) / 2.0;
+		return 3;
+	}
+	if (lt == TIDE_TWOCOL) {
+		int nm = TIDE_MIN(TIDE_MAX(t->nmaster, 1), TIDE_MIN(n, 15));
+		int k = nm == n ? nm : nm + 1;
+		if (k < 2) {
+			return 0;
+		}
+		if (t->col_n == k) {
+			memcpy(w, t->col_w, (size_t)k * sizeof(w[0]));
+			return k;
+		}
+		if (nm == n) {
+			for (int i = 0; i < nm; i++) {
+				w[i] = 1.0 / nm;
+			}
+		} else {
+			for (int i = 0; i < nm; i++) {
+				w[i] = t->mfact / nm;
+			}
+			w[nm] = 1.0 - t->mfact;
+		}
+		return k;
+	}
+	return 0;
+}
+
 /* The master centered, with a stack either side. With one stack window
  * it's the master and one column. Stack windows go right, left, right...,
  * so adding one never moves another to the other side. */
@@ -380,7 +424,7 @@ static void threecol(struct tide_workspace *t, struct wlr_box area, list_t *leav
 		return;
 	}
 	double two[2] = { t->mfact, 1 - t->mfact };
-	double three[3] = { (1 - t->mfact) / 2, t->mfact, (1 - t->mfact) / 2 };
+	double three[16];
 	int nm = TIDE_MIN(TIDE_MAX(t->nmaster, 1), n), s = n - nm;
 	if (s == 0) {
 		rows(area, n, boxes);
@@ -389,6 +433,7 @@ static void threecol(struct tide_workspace *t, struct wlr_box area, list_t *leav
 		rows(cols[0], nm, boxes);
 		boxes[nm] = cols[1];
 	} else {
+		col_weights(t, TIDE_THREECOL, n, three);
 		columns(area, three, 3, cols);
 		int nright = (s + 1) / 2, r = 0, l = 0;
 		struct wlr_box *right = calloc(nright, sizeof(*right));
@@ -426,11 +471,12 @@ static void twocol(struct tide_workspace *t, struct wlr_box area, list_t *leaves
 	}
 	// At most 15 master columns, which fit columns()' arrays
 	int nm = TIDE_MIN(TIDE_MAX(t->nmaster, 1), TIDE_MIN(n, 15));
-	for (int i = 0; i < nm; i++) {
-		w[i] = nm == n ? 1 : t->mfact / nm;
+	int k = col_weights(t, TIDE_TWOCOL, n, w);
+	if (k < 2) {
+		w[0] = 1.0;
+		k = 1;
 	}
-	w[nm] = 1 - t->mfact;
-	columns(area, w, nm == n ? nm : nm + 1, cols);
+	columns(area, w, k, cols);
 	for (int i = 0; i < nm; i++) {
 		boxes[i] = cols[i];
 	}
@@ -682,8 +728,8 @@ void tide_leave(struct sway_workspace *ws) {
 	ipc_event_layout(ws);
 }
 
-/* Keeps old's mfact and nmaster, and takes those lt had, or its defaults:
- * each layout keeps its own */
+/* Keeps old's mfact, nmaster and column weights, and takes those lt had,
+ * or its defaults: each layout keeps its own */
 static void lt_switch(struct tide_workspace *t, enum tide_layout old, enum tide_layout lt) {
 	if (old == lt) {
 		return;
@@ -692,13 +738,18 @@ static void lt_switch(struct tide_workspace *t, enum tide_layout old, enum tide_
 		t->modes[old].set = true;
 		t->modes[old].mfact = t->mfact;
 		t->modes[old].nmaster = t->nmaster;
+		t->modes[old].col_n = t->col_n;
+		memcpy(t->modes[old].col_w, t->col_w, sizeof(t->col_w));
 	}
 	if (t->modes[lt].set) {
 		t->mfact = t->modes[lt].mfact;
 		t->nmaster = t->modes[lt].nmaster;
+		t->col_n = t->modes[lt].col_n;
+		memcpy(t->col_w, t->modes[lt].col_w, sizeof(t->col_w));
 		return;
 	}
 	mode_defaults(lt, &t->mfact, &t->nmaster);
+	t->col_n = 0;
 }
 
 void tide_set_layout(struct sway_workspace *ws, enum tide_layout lt) {
@@ -852,6 +903,7 @@ static bool same_defaults(struct tide_config *a, struct tide_config *b) {
 static void reset_modes(struct sway_workspace *ws, void *data) {
 	struct tide_workspace *t = &ws->tide;
 	memset(t->modes, 0, sizeof(t->modes));
+	t->col_n = 0;
 	mode_defaults(t->lt[t->sellt], &t->mfact, &t->nmaster);
 }
 
@@ -861,13 +913,14 @@ void tide_config_reloaded(struct sway_config *old, struct sway_config *new) {
 	}
 }
 
-int tide_edges(struct sway_workspace *ws, struct tide_edge out[2]) {
+int tide_edges(struct sway_workspace *ws, struct tide_edge out[16]) {
 	enum tide_layout lt = tide_workspace_layout(ws);
 	if (lt == TIDE_NONE || lt == TIDE_FLOATING) {
 		return 0;
 	}
 	struct tide_workspace *t = &ws->tide;
 	struct wlr_box area, cols[16];
+	double w[16];
 	workspace_get_box(ws, &area);
 	list_t *leaves = create_list();
 	collect(ws->tiling, leaves);
@@ -878,8 +931,11 @@ int tide_edges(struct sway_workspace *ws, struct tide_edge out[2]) {
 	}
 	if (n == 1) {
 		struct wlr_box box = single_box(t, area);
-		out[0] = (struct tide_edge){ box.x, TIDE_EDGE_LONE, false };
-		out[1] = (struct tide_edge){ box.x + box.width, TIDE_EDGE_LONE, true };
+		if (box.width >= area.width) {
+			return 0;
+		}
+		out[0] = (struct tide_edge){ .x = box.x, .kind = TIDE_EDGE_LONE, .right = false };
+		out[1] = (struct tide_edge){ .x = box.x + box.width, .kind = TIDE_EDGE_LONE, .right = true };
 		return 2;
 	}
 	if (lt == TIDE_TILE) {
@@ -887,8 +943,10 @@ int tide_edges(struct sway_workspace *ws, struct tide_edge out[2]) {
 			return 0;
 		}
 		// As tile() rounds the masters' width
-		out[0] = (struct tide_edge){ area.x + (int)roundf((float)area.width * t->mfact),
-			TIDE_EDGE_SPLIT, false };
+		out[0] = (struct tide_edge){
+			.x = area.x + (int)roundf((float)area.width * t->mfact),
+			.kind = TIDE_EDGE_SPLIT,
+		};
 		return 1;
 	}
 	if (lt == TIDE_THREECOL) {
@@ -898,29 +956,36 @@ int tide_edges(struct sway_workspace *ws, struct tide_edge out[2]) {
 		}
 		if (n - nm == 1) {
 			columns(area, (double[]){ t->mfact, 1 - t->mfact }, 2, cols);
-			out[0] = (struct tide_edge){ cols[1].x, TIDE_EDGE_SPLIT, false };
+			out[0] = (struct tide_edge){ .x = cols[1].x, .kind = TIDE_EDGE_SPLIT };
 			return 1;
 		}
-		columns(area, (double[]){ (1 - t->mfact) / 2, t->mfact, (1 - t->mfact) / 2 },
-			3, cols);
-		out[0] = (struct tide_edge){ cols[1].x, TIDE_EDGE_CENTER, false };
-		out[1] = (struct tide_edge){ cols[2].x, TIDE_EDGE_CENTER, true };
-		return 2;
+		int k = col_weights(t, TIDE_THREECOL, n, w);
+		columns(area, w, k, cols);
+		for (int i = 0; i < k - 1; i++) {
+			out[i] = (struct tide_edge){
+				.x = cols[i + 1].x,
+				.kind = TIDE_EDGE_COL,
+				.col = i,
+				.ncols = k,
+			};
+		}
+		return k - 1;
 	}
 	if (lt == TIDE_TWOCOL) {
-		int nm = TIDE_MIN(TIDE_MAX(t->nmaster, 1), TIDE_MIN(n, 15));
-		double w[16];
-		if (nm == n) {
+		int k = col_weights(t, TIDE_TWOCOL, n, w);
+		if (k < 2) {
 			return 0;
 		}
-		// twocol's own weights, so the edge rounds as its columns do
-		for (int i = 0; i < nm; i++) {
-			w[i] = t->mfact / nm;
+		columns(area, w, k, cols);
+		for (int i = 0; i < k - 1; i++) {
+			out[i] = (struct tide_edge){
+				.x = cols[i + 1].x,
+				.kind = TIDE_EDGE_COL,
+				.col = i,
+				.ncols = k,
+			};
 		}
-		w[nm] = 1 - t->mfact;
-		columns(area, w, nm + 1, cols);
-		out[0] = (struct tide_edge){ cols[nm].x, TIDE_EDGE_SPLIT, false };
-		return 1;
+		return k - 1;
 	}
 	return 0;
 }
@@ -932,19 +997,11 @@ bool tide_follow(struct sway_workspace *ws, const struct tide_edge *edge, double
 	if (area.width <= 0) {
 		return false;
 	}
-	double v;
-	if (edge->kind == TIDE_EDGE_SPLIT) {
-		v = (x - area.x) / area.width;
-	} else {
-		/* A centered master's side, or a lone window's: the edge's distance
-		 * from the center is half its width. Past the center, it stays at
-		 * its narrowest. */
-		v = 2 * (x - (area.x + area.width / 2.0)) / area.width;
+	if (edge->kind == TIDE_EDGE_LONE) {
+		double v = 2 * (x - (area.x + area.width / 2.0)) / area.width;
 		if (!edge->right) {
 			v = -v;
 		}
-	}
-	if (edge->kind == TIDE_EDGE_LONE) {
 		v = TIDE_MAX(0.1, TIDE_MIN(v, 1));
 		if (v == t->single) {
 			return false;
@@ -952,11 +1009,59 @@ bool tide_follow(struct sway_workspace *ws, const struct tide_edge *edge, double
 		t->single = v;
 		return true;
 	}
+	if (edge->kind == TIDE_EDGE_COL) {
+		enum tide_layout lt = tide_workspace_layout(ws);
+		list_t *leaves = create_list();
+		collect(ws->tiling, leaves);
+		int n = leaves->length;
+		list_free(leaves);
+		double w[16];
+		int k = col_weights(t, lt, n, w);
+		int c = edge->col;
+		if (k != edge->ncols || c < 0 || c + 1 >= k) {
+			return false;
+		}
+		double prefix = 0;
+		for (int i = 0; i < c; i++) {
+			prefix += w[i];
+		}
+		double pair = w[c] + w[c + 1];
+		/* Valid mfact in [0.1, 0.9] can give columns as narrow as
+		 * 0.1 / (k - 1); half that keeps every edge movable without jumping. */
+		double min_w = k == 2 ? 0.1 : 0.05 / (k - 1);
+		if (min_w > pair / 2.0) {
+			min_w = pair / 2.0;
+		}
+		double v = (x - area.x) / (double)area.width;
+		double left_w = TIDE_MAX(min_w, TIDE_MIN(v - prefix, pair - min_w));
+		if (left_w == w[c] && t->col_n == k) {
+			return false;
+		}
+		w[c] = left_w;
+		w[c + 1] = pair - left_w;
+		memcpy(t->col_w, w, (size_t)k * sizeof(w[0]));
+		t->col_n = k;
+		if (lt == TIDE_THREECOL) {
+			t->mfact = (float)TIDE_MAX(0.1, TIDE_MIN(w[1], 0.9));
+		} else if (lt == TIDE_TWOCOL) {
+			int nm = TIDE_MIN(TIDE_MAX(t->nmaster, 1), TIDE_MIN(n, 15));
+			if (nm < n) {
+				double sum = 0;
+				for (int i = 0; i < nm; i++) {
+					sum += w[i];
+				}
+				t->mfact = (float)TIDE_MAX(0.1, TIDE_MIN(sum, 0.9));
+			}
+		}
+		return true;
+	}
+	double v = (x - area.x) / area.width;
 	float f = (float)TIDE_MAX(0.1, TIDE_MIN(v, 0.9));
-	if (f == t->mfact) {
+	if (f == t->mfact && t->col_n == 0) {
 		return false;
 	}
 	t->mfact = f;
+	t->col_n = 0;
 	return true;
 }
 
@@ -983,6 +1088,57 @@ const char *tide_resize(struct sway_container *con, bool horizontal, double amou
 	struct wlr_box area;
 	workspace_get_box(ws, &area);
 	double delta = pixels ? amount / (area.width > 0 ? area.width : 1) : amount / 100.0;
+	// After an independent column drag, adjust the targeted window's own
+	// column weight so grow/shrink moves it in the requested direction.
+	if (t->col_n > 0) {
+		enum tide_layout lt = tide_workspace_layout(ws);
+		double w[16];
+		int k = col_weights(t, lt, n, w);
+		if (k >= 2 && t->col_n == k) {
+			int nm = TIDE_MIN(TIDE_MAX(t->nmaster, 1),
+				lt == TIDE_TWOCOL ? TIDE_MIN(n, 15) : n);
+			int col = lt == TIDE_TWOCOL ? (at < nm ? at : nm)
+				: (at < nm ? 1 : ((at - nm) % 2 == 0 ? 2 : 0));
+			double min_w = k == 2 ? 0.1 : 0.05 / (double)(k - 1);
+			double max_w = 1.0 - (double)(k - 1) * min_w;
+			double target = TIDE_MAX(min_w, TIDE_MIN(max_w, w[col] + delta));
+			if (fabs(target - w[col]) < 1e-9) {
+				return "The tile can't go further";
+			}
+			double other = 1.0 - w[col];
+			double other_new = 1.0 - target;
+			if (other_new < other) {
+				double slack = other - (double)(k - 1) * min_w;
+				for (int i = 0; i < k; i++) {
+					if (i != col) {
+						w[i] = min_w + (w[i] - min_w)
+							* ((other_new - (double)(k - 1) * min_w) / slack);
+					}
+				}
+			} else {
+				for (int i = 0; i < k; i++) {
+					if (i != col) {
+						w[i] *= other_new / other;
+					}
+				}
+			}
+			w[col] = target;
+			for (int i = 0; i < k; i++) {
+				t->col_w[i] = w[i];
+			}
+			if (lt == TIDE_THREECOL) {
+				t->mfact = (float)TIDE_MAX(0.1, TIDE_MIN(0.9, w[1]));
+			} else if (lt == TIDE_TWOCOL && nm < n) {
+				double sum = 0;
+				for (int i = 0; i < nm; i++) {
+					sum += w[i];
+				}
+				t->mfact = (float)TIDE_MAX(0.1, TIDE_MIN(0.9, sum));
+			}
+			arrange_workspace(ws);
+			return NULL;
+		}
+	}
 	// A master's grows the masters' column; a stack window's, the stack's
 	double f = t->mfact + (at < masters(ws) ? delta : -delta);
 	float clamped = (float)TIDE_MAX(0.1, TIDE_MIN(f, 0.9));
@@ -990,6 +1146,7 @@ const char *tide_resize(struct sway_container *con, bool horizontal, double amou
 		return "The tile can't go further";
 	}
 	t->mfact = clamped;
+	t->col_n = 0;
 	arrange_workspace(ws);
 	return NULL;
 }

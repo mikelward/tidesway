@@ -24,7 +24,7 @@ env:
   # pinned so tests/tidewm-harness/passing.txt holds against it: main at
   # f4d2a24. To move it, change it here, re-run, and update passing.txt (and
   # flaky.txt) in the same pull request.
-  TIDEWM_REF: 218c5ee99f450c2a8b53d0666620ac00bc839439
+  TIDEWM_REF: f233b1f9672aa5781e85fd6d7d49e7dd3dcf996e
 
 jobs:
   classify:
@@ -107,7 +107,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends
           build-essential meson ninja-build pkgconf libwlroots-0.20-dev libwayland-dev
           wayland-protocols libinput-dev libudev-dev libxkbcommon-dev libxcb1-dev
-          libxcb-icccm4-dev libjson-c-dev libpcre2-dev libpango1.0-dev libcairo2-dev
+          libxcb-icccm4-dev libxcb-randr0-dev libjson-c-dev libpcre2-dev libpango1.0-dev libcairo2-dev
           libgdk-pixbuf-2.0-dev libpixman-1-dev libevdev-dev libdrm-dev
           python3 xwayland wtype wlr-randr swaybg grim
       - uses: actions/checkout@v5
