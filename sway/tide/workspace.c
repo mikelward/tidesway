@@ -574,27 +574,42 @@ void tide_ws_urgency(struct sway_workspace *ws) {
 	emit("urgent", NULL, representative(g));
 }
 
-void tide_ws_renamed(struct sway_workspace *ws) {
-	if (!ws->tide_group) {
-		return;
-	}
-	list_t *parts = parts_of(ws->tide_group);
-	for (int i = 0; i < parts->length; i++) {
-		struct sway_workspace *part = parts->items[i];
-		if (part == ws) {
-			continue;
+void tide_ws_renamed(struct sway_workspace *ws, const char *old_name) {
+	if (ws->tide_group) {
+		list_t *parts = parts_of(ws->tide_group);
+		for (int i = 0; i < parts->length; i++) {
+			struct sway_workspace *part = parts->items[i];
+			if (part == ws) {
+				continue;
+			}
+			char *name = strdup(ws->name);
+			if (!name) {
+				sway_log(SWAY_ERROR, "tide: can't rename a part of workspace %s", ws->name);
+				continue;
+			}
+			free(part->name);
+			part->name = name;
+			output_sort_workspaces(part->output);
+			tide_focus_renamed(part); // a grant made on it follows it
 		}
-		char *name = strdup(ws->name);
-		if (!name) {
-			sway_log(SWAY_ERROR, "tide: can't rename a part of workspace %s", ws->name);
-			continue;
-		}
-		free(part->name);
-		part->name = name;
-		output_sort_workspaces(part->output);
-		tide_focus_renamed(part); // a grant made on it follows it
+		list_free(parts);
 	}
-	list_free(parts);
+	if (old_name && server.input) {
+		struct sway_seat *seat;
+		wl_list_for_each(seat, &server.input->seats, link) {
+			if (!seat->prev_workspace_name ||
+					strcasecmp(seat->prev_workspace_name, old_name) != 0) {
+				continue;
+			}
+			char *copy = strdup(ws->name);
+			if (!copy) {
+				sway_log(SWAY_ERROR, "tide: can't update previous workspace name on rename");
+				continue;
+			}
+			free(seat->prev_workspace_name);
+			seat->prev_workspace_name = copy;
+		}
+	}
 }
 
 bool tide_ws_event_wanted(struct sway_workspace *old,
@@ -675,8 +690,16 @@ struct cmd_results *tide_ws_quoted_name(int argc, char **argv, char **quoted) {
 }
 
 bool tide_keeps_quotes(const char *command) {
-	return strcmp(command, "workspace") == 0 || strcmp(command, "persist") == 0
-		|| strcmp(command, "unpersist") == 0 || strcmp(command, "grant") == 0;
+	return strcmp(command, "workspace") == 0 || strcmp(command, "rename") == 0
+		|| strcmp(command, "persist") == 0 || strcmp(command, "unpersist") == 0
+		|| strcmp(command, "grant") == 0;
+}
+
+struct sway_workspace *tide_ws_find(const char *name) {
+	if (!name) {
+		return NULL;
+	}
+	return tide_ws_here(find_named(name));
 }
 
 struct sway_workspace *tide_ws_named(const char *name) {

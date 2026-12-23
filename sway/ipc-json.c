@@ -983,6 +983,11 @@ static json_object *describe_libinput_device(struct libinput_device *device) {
 		case LIBINPUT_CONFIG_TAP_MAP_LMR:
 			button_map = "lmr";
 			break;
+		default:
+			// Newer libinput adds maps (LRN) that sway cannot set; one
+			// reads as "unknown" rather than breaking the build
+			// against whichever libinput the distro ships.
+			break;
 		}
 		json_object_object_add(object, "tap_button_map",
 				json_object_new_string(button_map));

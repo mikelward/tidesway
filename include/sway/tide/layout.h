@@ -72,11 +72,15 @@ struct tide_workspace {
 	int sellt;
 	float mfact;
 	int nmaster;
+	int col_n; // dragged column widths; 0: mfact's defaults
+	double col_w[16];
 	double single; // its lone window's width of its own; 0: the rules'
 	struct {
 		bool set;
 		float mfact;
 		int nmaster;
+		int col_n;
+		double col_w[16];
 	} modes[TIDE_LAYOUTS]; // each layout's own, kept while another's on
 };
 
@@ -150,21 +154,23 @@ const char *tide_resize(struct sway_container *con, bool horizontal, double amou
 // An edge a drag moves (sway/tide/split.c), as tidewm's split.h has them
 enum tide_edge_kind {
 	TIDE_EDGE_SPLIT, // between the masters and the stack: mfact is its share
-	TIDE_EDGE_CENTER, // a side of threecol's centered master
+	TIDE_EDGE_COL, // boundary between column col and col + 1 of ncols
 	TIDE_EDGE_LONE, // a side of a lone window
 };
 
 struct tide_edge {
 	int x; // in layout coordinates
 	enum tide_edge_kind kind;
-	bool right; // TIDE_EDGE_CENTER, TIDE_EDGE_LONE: the right side
+	bool right; // TIDE_EDGE_LONE: the right side
+	int col, ncols; // TIDE_EDGE_COL: left column index and total columns
 };
 
-// ws's edges as its layout places its tiles now, into out. Returns how many.
-int tide_edges(struct sway_workspace *ws, struct tide_edge out[2]);
+// ws's interior vertical edges as its layout places its tiles now, into out.
+// Returns how many. Screen edges are never returned.
+int tide_edges(struct sway_workspace *ws, struct tide_edge out[16]);
 
-/* The pointer at x, dragging ws's edge: sets the mfact, or the lone
- * window's width, that puts the edge there. Returns whether it changed. */
+/* The pointer at x, dragging ws's edge: moves only the dragged edge.
+ * Returns whether anything changed. */
 bool tide_follow(struct sway_workspace *ws, const struct tide_edge *edge, double x);
 
 #endif

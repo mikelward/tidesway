@@ -344,7 +344,10 @@ set|plus|minus|toggle <amount>
 	A reload sent over IPC has happened by the time its reply comes.
 
 *rename* workspace [<old_name>] to <new_name>
-	Rename either <old_name> or the focused workspace to the <new_name>
+	Rename either <old_name> or the focused workspace to the <new_name>. In
+	tidesway, _back\_and\_forth_ follows the rename, case-only renames are
+	allowed, and either name may be in double quotes or a sway workspace
+	keyword (_next_, _prev_, _back\_and\_forth_, _current_, _number_).
 
 *resize* shrink|grow up|right|down|left|width|height [<amount> [px|ppt]]
 	Resizes the currently focused container by _amount_, specified in pixels or
@@ -1225,20 +1228,24 @@ These may only be used in the configuration file:
 	How many pixels either side of an edge a plain left press drags it from,
 	from 0 to 32; 0 turns the drag off. 4 without it.
 
-A plain left press near the edge between the masters and the stack drags it,
-setting _mfact_; either side of _threecol_'s centered master drags it both
-ways, and a lone window's sides drag its width, centered, as *single_width*
-sets it. A tile's shadow across the edge drags it too, as far as the shadow
-reaches (*shadow\_blur\_radius*). With *shadows active* that's the focused
-tile's, on its neighbor's side of the edge and only beside that tile. With
-*shadows all* it's both sides, all down the edge. The pointer shows a resize
-cursor there, and the window under it doesn't get the press. Focus doesn't
-follow the pointer into the zone, so the shadow stays where it is to be
-dragged; it moves once the pointer is past it. Over a floating
-window, a layer surface or a popup, on an output
-that isn't focused, or under a fullscreen window, the press goes where it
-would without the edge. *floating_modifier*'s resize button on a tile drags
-its nearest edge the same way, or floats a tile with none.
+A plain left press near any interior column edge moves only that edge —
+between the masters and the stack in _tile_, between any adjacent columns in
+_twocol_ (with or without a stack), and either side of _threecol_'s master —
+leaving other columns in place; *mfact* and *nmaster* reset _twocol_'s
+masters to equal widths and _threecol_'s stacks to symmetric widths. A
+centered lone window's sides drag its width, centered, as *single_width*
+sets it; screen edges on a full-width lone window do not drag. A tile's
+shadow across the edge drags it too, as far as the shadow reaches
+(*shadow\_blur\_radius*). With *shadows active* that's the focused tile's,
+on its neighbor's side of the edge and only beside that tile. With *shadows
+all* it's both sides, all down the edge. The pointer shows a resize cursor
+there, and the window under it doesn't get the press. Focus doesn't follow
+the pointer into the zone, so the shadow stays where it is to be dragged; it
+moves once the pointer is past it. Over a floating window, a top or overlay
+layer surface or a popup, on an output that isn't focused, or under a
+fullscreen window, the press goes where it would without the edge.
+*floating_modifier*'s resize button on a tile drags its nearest edge the
+same way, or floats a tile with none.
 
 In IPC, *GET_WORKSPACES* and *GET_TREE* give a workspace's tide layout as its
 _layout_, and the _layout_ event (0x8000001e) says when it changes or a
