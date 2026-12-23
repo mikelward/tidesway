@@ -408,6 +408,48 @@ class ActiveTileTest(ZoneTest):
         self.drag(edge + 10, y + h - 20, edge + 10 + 64)
         self.assertEqual(self.box(master)[2], w // 2)
 
+    def test_twocol_active_middle_window_drags_both_sides_independently(self):
+        x, y, w, h = self.area()
+        first, second, stack = self.windows_in("twocol", 3, 0.5)
+        self.focus(second)
+        left_edge = self.box(second)[0]
+        right_edge = self.box(stack)[0]
+        # Left shadow of second master falls over first master; moves only left_edge
+        self.drag(left_edge - 10, y + h // 2, left_edge - 10 + 48)
+        self.assertEqual(self.boxes([first, second, stack]), [
+            (x, y, left_edge + 48 - x, h),
+            (left_edge + 48, y, right_edge - (left_edge + 48), h),
+            (right_edge, y, x + w - right_edge, h),
+        ])
+        # Right shadow of second master falls over stack; moves only right_edge
+        self.drag(right_edge + 10, y + h // 2, right_edge + 10 + 64)
+        self.assertEqual(self.boxes([first, second, stack]), [
+            (x, y, left_edge + 48 - x, h),
+            (left_edge + 48, y, right_edge + 64 - (left_edge + 48), h),
+            (right_edge + 64, y, x + w - (right_edge + 64), h),
+        ])
+
+    def test_threecol_active_master_drags_both_sides_independently(self):
+        x, y, w, h = self.area()
+        master, right_win, left_win = self.windows_in("threecol", 3, 0.5)
+        self.focus(master)
+        left_edge = self.box(master)[0]
+        right_edge = left_edge + self.box(master)[2]
+        # Left shadow moves only left_edge; right stack stays put
+        self.drag(left_edge - 10, y + h // 2, left_edge - 10 - 48)
+        self.assertEqual(self.boxes([left_win, master, right_win]), [
+            (x, y, left_edge - 48 - x, h),
+            (left_edge - 48, y, right_edge - (left_edge - 48), h),
+            (right_edge, y, x + w - right_edge, h),
+        ])
+        # Right shadow moves only right_edge; left stack stays put
+        self.drag(right_edge + 10, y + h // 2, right_edge + 10 - 48)
+        self.assertEqual(self.boxes([left_win, master, right_win]), [
+            (x, y, left_edge - 48 - x, h),
+            (left_edge - 48, y, right_edge - 48 - (left_edge - 48), h),
+            (right_edge - 48, y, x + w - (right_edge - 48), h),
+        ])
+
 
 class AllTilesTest(ZoneTest):
     """With shadows all, every tile's shadow drags the edge, either side."""
@@ -425,6 +467,16 @@ class AllTilesTest(ZoneTest):
         self.assertEqual(self.box(master)[2], w // 2)
         self.drag(edge - 13, y + h // 2, edge - 13 + 64)
         self.assertEqual(self.box(master)[2], w // 2)
+
+    def test_overlapping_grab_zones_pick_the_nearest_edge(self):
+        self.reload("shadows all\nshadow_blur_radius 100\n")
+        x, y, w, h = self.area()
+        first, second, stack = self.windows_in("twocol", 3, 0.1)
+        between = self.box(second)[0]
+        stack_edge = self.box(stack)[0]
+        self.drag(stack_edge, y + h // 2, stack_edge + 12)
+        self.assertEqual(self.box(second)[0], between)
+        self.assertEqual(self.box(stack)[0], stack_edge + 12)
 
     def test_without_tile_shadows_only_resize_grab_drags(self):
         x, y, w, h = self.area()
@@ -461,6 +513,32 @@ class LoneWindowTest(ZoneTest):
         self.drag(left - 16, y + h // 2, left - 16 + w // 20)
         self.assertEqual(self.box(con), (x + w // 10, y, w * 8 // 10, h))
         self.drag(right + 16, y + h // 2, right + 16 + w // 20)  # past it
+        self.assertEqual(self.box(con), (x + w // 10, y, w * 8 // 10, h))
+
+    def test_a_full_width_lone_window_has_no_screen_edge_drag(self):
+        self.command(self.connect(), "output HEADLESS-1 mode 1280x720")
+        x, y, w, h = self.area()
+        con, = self.windows_in("tile", 1)
+        self.assertEqual(self.box(con), (x, y, w, h))
+        self.drag(x, y + h // 2, x + 200)
+        self.assertEqual(self.box(con), (x, y, w, h))
+        self.drag(x + w - 1, y + h // 2, x + w - 200)
+        self.assertEqual(self.box(con), (x, y, w, h))
+
+    def test_a_lone_windows_shadow_drags_over_a_wallpaper(self):
+        x, y, w, h = self.area()
+        bg = subprocess.Popen([LAUNCHER, "wallpaper"], env=self.wm.env, bufsize=0,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.wm.clients.append(bg)
+        self.addCleanup(bg.stdout.close)
+        self.assertEqual(self.line(bg), b"open\n")
+        con, = self.windows_in("tile", 1)
+        self.assertEqual(self.box(con), (x + w // 10, y, w * 8 // 10, h))
+        right = x + w * 9 // 10
+        self.drag(right + 15, y + h // 2, right + 15 - w // 10)
+        self.assertEqual(self.box(con), (x + w // 5, y, w * 6 // 10, h))
+        left = x + w // 5
+        self.drag(left - 15, y + h // 2, left - 15 - w // 10)
         self.assertEqual(self.box(con), (x + w // 10, y, w * 8 // 10, h))
 
 

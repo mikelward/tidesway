@@ -122,6 +122,7 @@ struct cmd_results *cmd_mfact(int argc, char **argv) {
 		return cmd_results_new(CMD_FAILURE, "mfact must stay between 0.1 and 0.9");
 	}
 	ws->tide.mfact = f;
+	ws->tide.col_n = 0;
 	arrange_workspace(ws);
 	return cmd_results_new(CMD_SUCCESS, NULL);
 }
@@ -142,6 +143,7 @@ struct cmd_results *cmd_nmaster(int argc, char **argv) {
 	}
 	int value = (relative ? ws->tide.nmaster : 0) + (int)n;
 	ws->tide.nmaster = value > 0 ? value : 0;
+	ws->tide.col_n = 0;
 	arrange_workspace(ws);
 	return cmd_results_new(CMD_SUCCESS, NULL);
 }
